@@ -3,18 +3,20 @@ import { useFrame, useLoader, ThreeEvent } from "@react-three/fiber";
 import { PerspectiveCamera, Html } from "@react-three/drei";
 import * as THREE from "three";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
+import { BOM_COMPONENTS } from "../data/bomCatalog";
 import { ArmPose, CadDisplayMode, ComponentId, RoverTelemetry } from "../types/agrover";
 
 interface RoverModelProps {
   selectedId: ComponentId | null;
   hoveredId: ComponentId | null;
-  onSelect: (id: ComponentId) => void;
+  onSelect: (id: ComponentId | null) => void;
   onHover: (id: ComponentId | null) => void;
   onToggleEstop: () => void;
   explodeFactor: number; // 0..1
   cadDisplayMode: CadDisplayMode;
   assemblyStep: number; // 1..7
   showChargerDock?: boolean;
+  showPinLabels?: boolean;
   telemetryRef: React.MutableRefObject<RoverTelemetry>;
   armPoseRef: React.MutableRefObject<ArmPose>;
   wheelAnglesRef: React.MutableRefObject<[number, number, number, number]>;
@@ -38,7 +40,7 @@ interface HotspotGroupProps {
   id: ComponentId;
   selectedId: ComponentId | null;
   hoveredId: ComponentId | null;
-  onSelect: (id: ComponentId) => void;
+  onSelect: (id: ComponentId | null) => void;
   onHover: (id: ComponentId | null) => void;
   children: React.ReactNode;
   position?: [number, number, number];
@@ -101,6 +103,7 @@ export const RoverModel: React.FC<RoverModelProps> = ({
   cadDisplayMode,
   assemblyStep,
   showChargerDock = false,
+  showPinLabels = false,
   telemetryRef,
   armPoseRef,
   wheelAnglesRef,
@@ -286,8 +289,122 @@ export const RoverModel: React.FC<RoverModelProps> = ({
     { idx: 3, x: -WHEELBASE / 2, y: -TRACK_WIDTH / 2, sy: -1 },
   ];
 
+  const activeCalloutId = selectedId ?? hoveredId;
+  const activeCalloutInfo = activeCalloutId ? BOM_COMPONENTS[activeCalloutId] : null;
+  const pinIds: ComponentId[] = useMemo(
+    () => [
+      "rpi5",
+      "active_cooler",
+      "microsd_64gb",
+      "esp32_s3",
+      "bno085_imu",
+      "neo_m8n_gnss",
+      "ultrasonic_sensors",
+      "og555_motors",
+      "oe37_encoders",
+      "mdd10a_drivers",
+      "hex_hubs",
+      "wheels_4wd",
+      "nema17_stepper",
+      "tmc2209_driver",
+      "seed_hopper",
+      "metering_wheel",
+      "optical_drop_sensor",
+      "furrow_opener",
+      "ds3225_arm",
+      "pca9685_driver",
+      "soil_probe",
+      "max485_module",
+      "pi_cam_v3",
+      "fpc_ribbon_cable",
+      "lifepo4_battery",
+      "fuse_block_30a",
+      "buck_5v5a",
+      "ubec_6v10a",
+      "xt60_harness",
+      "estop_button",
+      "frame_2020",
+      "corner_gussets",
+      "weatherproof_box",
+    ],
+    []
+  );
+
   return (
     <group ref={roverRootRef}>
+      {/* On-Model 3D Pin Labels (Toggleable directly on physical hardware positions) */}
+      {showPinLabels &&
+        pinIds.map((pid) => {
+          const item = BOM_COMPONENTS[pid];
+          if (!item || assemblyStep < item.assemblyStep) return null;
+          return (
+            <Html
+              key={`pin_${pid}`}
+              position={item.focusLocal}
+              center
+              distanceFactor={1.45}
+            >
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelect(pid);
+                }}
+                className={`whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[9px] font-bold shadow transition ${
+                  activeCalloutId === pid
+                    ? "border-cyan-300 bg-cyan-500 text-slate-950"
+                    : "border-slate-700 bg-slate-950/85 text-slate-200 hover:border-cyan-400"
+                }`}
+              >
+                {item.name.split("(")[0].trim()}
+              </button>
+            </Html>
+          );
+        })}
+
+      {/* Compact 3D Callout Card Anchored Directly Next to Clicked/Hovered Part */}
+      {activeCalloutInfo && (
+        <Html
+          position={[
+            activeCalloutInfo.focusLocal[0],
+            activeCalloutInfo.focusLocal[1] + 0.045,
+            activeCalloutInfo.focusLocal[2],
+          ]}
+          center
+          distanceFactor={1.15}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-64 rounded-xl border border-cyan-400/75 bg-slate-950/92 p-2.5 text-left text-slate-100 shadow-2xl backdrop-blur-md"
+          >
+            <div className="flex items-start justify-between gap-1.5">
+              <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-cyan-300">
+                {activeCalloutInfo.subsystem}
+              </span>
+              <div className="flex items-center gap-1">
+                <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-emerald-300">
+                  ₹{activeCalloutInfo.costInr.toLocaleString("en-IN")}
+                </span>
+                {selectedId !== null && (
+                  <button
+                    onClick={() => onSelect(null)}
+                    className="rounded px-1 text-[11px] font-bold text-slate-400 hover:bg-slate-800 hover:text-white"
+                    title="Dismiss callout"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="mt-1 text-xs font-extrabold leading-snug text-white">
+              {activeCalloutInfo.qty} {activeCalloutInfo.name}
+            </div>
+            <div className="mt-0.5 text-[10px] leading-tight text-slate-300">
+              {activeCalloutInfo.specs}
+            </div>
+          </div>
+        </Html>
+      )}
+
       {/* Convert ROS Z-up (+X forward, +Y left, +Z up) into Three.js Y-up */}
       <group rotation={[-Math.PI / 2, 0, 0]}>
         <group position={[0, 0, BASE_LINK_Z]}>

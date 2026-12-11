@@ -8,13 +8,13 @@ import {
   Layers,
   Eye,
   Video,
-  Package,
   OctagonAlert,
   RotateCcw,
   Sliders,
   Compass,
   Sparkles,
   Film,
+  Tag,
 } from "lucide-react";
 import { BOM_TOTAL_INR } from "./data/bomCatalog";
 import { buildRowPlanWaypoints, FARM_WAYPOINTS } from "./data/farmPlot";
@@ -61,9 +61,7 @@ import { EngineeringPanels } from "./components/EngineeringPanels";
 import { StackSelectorHud } from "./components/StackSelectorHud";
 import { CameraFocusRig } from "./components/CameraFocusRig";
 import { CropScanGalleryModal } from "./components/CropScanGalleryModal";
-import { InspectionCard } from "./components/InspectionCard";
 import { FarmTelemetryLog } from "./components/FarmTelemetryLog";
-import { BomDrawer } from "./components/BomDrawer";
 import { RosbridgeTwinClient } from "./utils/rosbridgeClient";
 
 const INITIAL_ENV: EnvironmentConfig = {
@@ -140,14 +138,10 @@ export function App() {
   const [appMode, setAppMode] = useState<AppMode>("manual");
   const [selectedId, setSelectedId] = useState<ComponentId | null>(null);
   const [hoveredId, setHoveredId] = useState<ComponentId | null>(null);
-  const [exploded, setExploded] = useState(false);
+  const [explodedPct, setExplodedPct] = useState(0);
+  const [showPinLabels, setShowPinLabels] = useState(false);
   const [xray, setXray] = useState(false);
   const [showPip, setShowPip] = useState(true);
-  const [bomOpen, setBomOpen] = useState(false);
-  const [focusRequest, setFocusRequest] = useState<{
-    id: ComponentId;
-    seq: number;
-  } | null>(null);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>("ultra");
   const [cinemaMode, setCinemaMode] = useState(false);
@@ -208,6 +202,7 @@ export function App() {
   const seedWheelTargetRef = useRef(0);
   const piCamRef = useRef<THREE.PerspectiveCamera>(null);
   const orbitRef = useRef<OrbitControlsImpl | null>(null);
+  const composerActiveRef = useRef(false);
   const captureReqRef = useRef<CaptureRequest | null>(null);
   const latestSnapshotsRef = useRef<ScanSnapshot[]>([]);
   const seedIdRef = useRef(1);
@@ -555,8 +550,7 @@ export function App() {
     setUiArmPose({ ...STOW_POSE });
   };
 
-  const activeInspectionId = selectedId ?? hoveredId;
-  const effectiveExplode = cadMode ? cadExplodePct / 100 : exploded ? 1 : 0;
+  const effectiveExplode = cadMode ? cadExplodePct / 100 : explodedPct / 100;
   const effectiveDisplayMode: CadDisplayMode = cadMode
     ? cadDisplayMode
     : xray
@@ -564,8 +558,6 @@ export function App() {
       : "solid";
   const effectiveStep = cadMode ? assemblyStep : 7;
   const effectiveShowPip = !cadMode && !cinemaMode && showPip;
-  const postProcessingActive =
-    farmMode && (graphicsQuality === "ultra" || graphicsQuality === "high");
 
   const dofTarget: [number, number, number] = uiTelemetry.scanActive
     ? [
@@ -582,7 +574,7 @@ export function App() {
   };
 
   return (
-    <div className="flex h-screen w-screen flex-col bg-slate-950 text-slate-100">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
       {/* Top Navigation & Mode Switcher (hidden in Photo/Cinema Mode) */}
       {!cinemaMode && (
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 px-4 py-2">
@@ -676,16 +668,38 @@ export function App() {
           )}
           {!cadMode && (
             <>
-              <button
-                onClick={() => setExploded((v) => !v)}
-                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
-                  exploded
+              <label
+                className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-semibold transition ${
+                  explodedPct > 0
                     ? "border-cyan-400 bg-cyan-500/20 text-cyan-200"
+                    : "border-slate-700 bg-slate-800 text-slate-200"
+                }`}
+                title="Pull sub-assemblies outward along physical axes"
+              >
+                <Layers className="h-3.5 w-3.5 shrink-0" />
+                <span>Explode {explodedPct}%</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={explodedPct}
+                  onChange={(e) => setExplodedPct(Number(e.target.value))}
+                  className="h-1.5 w-16 cursor-pointer accent-cyan-400"
+                />
+              </label>
+
+              <button
+                onClick={() => setShowPinLabels((v) => !v)}
+                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                  showPinLabels
+                    ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
                     : "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
                 }`}
+                title="Toggle clickable 3D hardware pins on the rover"
               >
-                <Layers className="h-3.5 w-3.5" />
-                Exploded
+                <Tag className="h-3.5 w-3.5" />
+                3D Pins
               </button>
 
               <button
@@ -715,14 +729,6 @@ export function App() {
           )}
 
           <button
-            onClick={() => setBomOpen(true)}
-            className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
-          >
-            <Package className="h-3.5 w-3.5 text-emerald-400" />
-            Complete BOM (₹55k)
-          </button>
-
-          <button
             onClick={handleResetDemo}
             className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700"
             title="Reset Rover Position & Telemetry"
@@ -746,9 +752,9 @@ export function App() {
       )}
 
       {/* Main Workspace: Viewport + Right Sidebar */}
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="relative min-h-0 flex-1 bg-slate-950">
+      <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-slate-950">
             {cinemaMode && (
               <button
                 onClick={() => setCinemaMode(false)}
@@ -773,7 +779,7 @@ export function App() {
                 toneMapping: THREE.ACESFilmicToneMapping,
                 toneMappingExposure: 1.02,
               }}
-              camera={{ position: [0.88, 0.62, 0.88], fov: 45, near: 0.02, far: 60 }}
+              camera={{ position: [0.88, 0.62, 0.88], fov: 45, near: 0.05, far: 300 }}
               onPointerMissed={() => setSelectedId(null)}
             >
               <color
@@ -786,6 +792,7 @@ export function App() {
                   quality={graphicsQuality}
                   dofTarget={dofTarget}
                   scanActive={uiTelemetry.scanActive}
+                  composerActiveRef={composerActiveRef}
                 />
               </Suspense>
 
@@ -794,12 +801,12 @@ export function App() {
                 makeDefault
                 maxPolarAngle={Math.PI / 2 - 0.03}
                 minDistance={0.22}
-                maxDistance={6.5}
+                maxDistance={8.5}
               />
               <CameraFocusRig
                 farmMode={farmMode}
                 hasSelection={selectedId !== null}
-                focusRequest={focusRequest}
+                focusRequest={null}
                 telemetryRef={telemetryRef}
                 orbitRef={orbitRef}
               />
@@ -834,6 +841,7 @@ export function App() {
                   cadDisplayMode={effectiveDisplayMode}
                   assemblyStep={effectiveStep}
                   showChargerDock={cadMode || appMode === "manual"}
+                  showPinLabels={showPinLabels}
                   telemetryRef={telemetryRef}
                   armPoseRef={armPoseRef}
                   wheelAnglesRef={wheelAnglesRef}
@@ -889,7 +897,7 @@ export function App() {
                 piCamRef={piCamRef}
                 showPip={effectiveShowPip}
                 farmMode={farmMode}
-                postProcessingActive={postProcessingActive}
+                composerActiveRef={composerActiveRef}
                 pipWidthCss={PIP_W}
                 pipHeightCss={PIP_H}
                 pipMarginCss={PIP_MARGIN}
@@ -899,23 +907,16 @@ export function App() {
               />
             </Canvas>
 
-            {/* Top-Left Inspection Card */}
+            {/* Top-Left Hint Pill */}
             {!cinemaMode && (
               <div className="pointer-events-none absolute top-3 left-3 flex flex-col gap-2">
                 <div className="rounded-lg border border-slate-800/80 bg-slate-900/80 px-3 py-1.5 text-[11px] text-slate-300 backdrop-blur-sm">
                   {plannerEditMode && farmMode
-                    ? "Planner Active: Click 3D field to add waypoint • Click pillar to remove"
+                    ? "Planner Active: Click 3D field to add waypoint • Click ring to remove"
                     : cadMode
-                      ? "CAD Blueprint: Click any part for Mounting Specs & Pinout • Step 1–7 Build Order"
-                      : "Click any 3D part to inspect BOM specs • Orbit: Drag • Zoom: Scroll"}
+                      ? "CAD Blueprint: Click any 3D part or toggle 3D Pins • Step 1–7 Build Order"
+                      : "Click or hover any 3D part for on-model BOM callout • Drag Explode slider to inspect internals"}
                 </div>
-                <InspectionCard
-                  componentId={activeInspectionId}
-                  isPinned={selectedId !== null}
-                  telemetry={uiTelemetry}
-                  armPose={uiArmPose}
-                  onClose={() => setSelectedId(null)}
-                />
               </div>
             )}
 
@@ -1061,11 +1062,12 @@ export function App() {
               onCadDisplayModeChange={setCadDisplayMode}
               showDimensions={showDimensions}
               onToggleDimensions={() => setShowDimensions((v) => !v)}
+              showPinLabels={showPinLabels}
+              onTogglePinLabels={() => setShowPinLabels((v) => !v)}
               wiring={wiringOverlay}
               onToggleWiring={(key) =>
                 setWiringOverlay((prev) => ({ ...prev, [key]: !prev[key] }))
               }
-              onOpenBomInspector={() => setBomOpen(true)}
             />
           ) : (
             <ControlSidebar
@@ -1087,16 +1089,6 @@ export function App() {
             />
           ))}
       </div>
-
-      <BomDrawer
-        open={bomOpen}
-        selectedId={selectedId}
-        onSelectAndFocus={(id) => {
-          setSelectedId(id);
-          setFocusRequest((prev) => ({ id, seq: (prev?.seq ?? 0) + 1 }));
-        }}
-        onClose={() => setBomOpen(false)}
-      />
 
       <CropScanGalleryModal
         open={galleryOpen}

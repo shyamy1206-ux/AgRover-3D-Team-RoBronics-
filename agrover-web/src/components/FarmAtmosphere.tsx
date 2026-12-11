@@ -1,4 +1,4 @@
-import React from "react";
+import React, { Component, useEffect, useState } from "react";
 import { Environment, Lightformer } from "@react-three/drei";
 import {
   Bloom,
@@ -17,20 +17,65 @@ interface FarmAtmosphereProps {
   quality: GraphicsQuality;
   dofTarget: [number, number, number];
   scanActive: boolean;
+  composerActiveRef: React.MutableRefObject<boolean>;
 }
 
 const SUN_POS: [number, number, number] = [11.5, 4.4, 7.2];
 const SUN_DIR: [number, number, number] = [-11.5, -4.4, -7.2];
+
+interface BoundaryProps {
+  onError: () => void;
+  children: React.ReactNode;
+}
+interface BoundaryState {
+  hasError: boolean;
+}
+
+class PostProcessErrorBoundary extends Component<BoundaryProps, BoundaryState> {
+  state: BoundaryState = { hasError: false };
+  static getDerivedStateFromError(): BoundaryState {
+    return { hasError: true };
+  }
+  componentDidCatch() {
+    this.props.onError();
+  }
+  render() {
+    if (this.state.hasError) return null;
+    return this.props.children;
+  }
+}
+
+const ComposerLifecycleFlag: React.FC<{
+  composerActiveRef: React.MutableRefObject<boolean>;
+  children: React.ReactNode;
+}> = ({ composerActiveRef, children }) => {
+  useEffect(() => {
+    composerActiveRef.current = true;
+    return () => {
+      composerActiveRef.current = false;
+    };
+  }, [composerActiveRef]);
+  return <>{children}</>;
+};
 
 export const FarmAtmosphere: React.FC<FarmAtmosphereProps> = ({
   farmMode,
   quality,
   dofTarget,
   scanActive,
+  composerActiveRef,
 }) => {
+  const [postFailed, setPostFailed] = useState(false);
   const isUltra = quality === "ultra";
   const isHigh = quality === "high" || isUltra;
   const shadowSize = isHigh ? 2048 : 1024;
+  const useComposer = farmMode && !postFailed && (isUltra || quality === "high");
+
+  useEffect(() => {
+    if (!useComposer) {
+      composerActiveRef.current = false;
+    }
+  }, [useComposer, composerActiveRef]);
 
   return (
     <>
@@ -46,7 +91,7 @@ export const FarmAtmosphere: React.FC<FarmAtmosphereProps> = ({
           <fogExp2 attach="fog" args={["#cfc7b8", 0.042]} />
 
           {/* Sky blue overhead + warm loam soil bounce fill */}
-          <hemisphereLight args={["#bae6fd", "#5c432d", 0.65]} />
+          <hemisphereLight args={["#bae6fd", "#6e4e32", 0.68]} />
 
           {isUltra ? (
             <CascadedSunRig
@@ -73,42 +118,46 @@ export const FarmAtmosphere: React.FC<FarmAtmosphereProps> = ({
             />
           )}
 
-          {isUltra && (
-            <EffectComposer multisampling={0} renderPriority={1}>
-              <N8AO
-                aoRadius={0.3}
-                intensity={1.65}
-                distanceFalloff={0.85}
-                quality="medium"
-              />
-              <DepthOfField
-                target={dofTarget}
-                focalLength={scanActive ? 0.038 : 0.024}
-                bokehScale={scanActive ? 2.5 : 1.35}
-                height={480}
-              />
-              <Bloom
-                mipmapBlur
-                luminanceThreshold={0.95}
-                luminanceSmoothing={0.25}
-                intensity={0.28}
-              />
-              <Vignette eskil={false} offset={0.2} darkness={0.28} />
-              <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
-            </EffectComposer>
-          )}
-
-          {quality === "high" && (
-            <EffectComposer multisampling={0} renderPriority={1}>
-              <Bloom
-                mipmapBlur
-                luminanceThreshold={0.95}
-                luminanceSmoothing={0.25}
-                intensity={0.24}
-              />
-              <Vignette eskil={false} offset={0.22} darkness={0.3} />
-              <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
-            </EffectComposer>
+          {useComposer && (
+            <PostProcessErrorBoundary onError={() => setPostFailed(true)}>
+              <ComposerLifecycleFlag composerActiveRef={composerActiveRef}>
+                {isUltra ? (
+                  <EffectComposer multisampling={0} renderPriority={1}>
+                    <N8AO
+                      aoRadius={0.3}
+                      intensity={1.65}
+                      distanceFalloff={0.85}
+                      quality="medium"
+                    />
+                    <DepthOfField
+                      target={dofTarget}
+                      focalLength={scanActive ? 0.038 : 0.024}
+                      bokehScale={scanActive ? 2.5 : 1.35}
+                      height={480}
+                    />
+                    <Bloom
+                      mipmapBlur
+                      luminanceThreshold={0.95}
+                      luminanceSmoothing={0.25}
+                      intensity={0.28}
+                    />
+                    <Vignette eskil={false} offset={0.2} darkness={0.28} />
+                    <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
+                  </EffectComposer>
+                ) : (
+                  <EffectComposer multisampling={0} renderPriority={1}>
+                    <Bloom
+                      mipmapBlur
+                      luminanceThreshold={0.95}
+                      luminanceSmoothing={0.25}
+                      intensity={0.24}
+                    />
+                    <Vignette eskil={false} offset={0.22} darkness={0.3} />
+                    <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
+                  </EffectComposer>
+                )}
+              </ComposerLifecycleFlag>
+            </PostProcessErrorBoundary>
           )}
         </>
       ) : (

@@ -60,12 +60,17 @@ export const CameraFocusRig: React.FC<CameraFocusRigProps> = ({
       orbitRef.current.update();
     } else if (farmMode && !hasSelection) {
       const t = telemetryRef.current;
-      orbitRef.current.target.set(
-        t.x,
-        t.elevationY - t.wheelSinkageM + 0.14,
-        t.z
-      );
-      orbitRef.current.update();
+      if (Number.isFinite(t.x) && Number.isFinite(t.z) && Number.isFinite(t.elevationY)) {
+        const prevTarget = orbitRef.current.target.clone();
+        const nextY = t.elevationY - t.wheelSinkageM + 0.16;
+        orbitRef.current.target.set(t.x, nextY, t.z);
+        // Move camera in lockstep with rover displacement so user orbit offset is preserved cleanly
+        const delta = orbitRef.current.target.clone().sub(prevTarget);
+        if (delta.lengthSq() < 4.0) {
+          camera.position.add(delta);
+        }
+        orbitRef.current.update();
+      }
     }
   });
 

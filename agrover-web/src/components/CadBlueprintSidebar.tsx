@@ -4,8 +4,8 @@ import {
   ChevronRight,
   Download,
   FileSpreadsheet,
-  Package,
   Ruler,
+  Tag,
   Layers,
   Cable,
   Wrench,
@@ -28,9 +28,10 @@ interface CadBlueprintSidebarProps {
   onCadDisplayModeChange: (mode: CadDisplayMode) => void;
   showDimensions: boolean;
   onToggleDimensions: () => void;
+  showPinLabels: boolean;
+  onTogglePinLabels: () => void;
   wiring: WiringOverlayState;
   onToggleWiring: (key: keyof WiringOverlayState) => void;
-  onOpenBomInspector: () => void;
 }
 
 export const CadBlueprintSidebar: React.FC<CadBlueprintSidebarProps> = ({
@@ -42,9 +43,10 @@ export const CadBlueprintSidebar: React.FC<CadBlueprintSidebarProps> = ({
   onCadDisplayModeChange,
   showDimensions,
   onToggleDimensions,
+  showPinLabels,
+  onTogglePinLabels,
   wiring,
   onToggleWiring,
-  onOpenBomInspector,
 }) => {
   const [exportingZip, setExportingZip] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
@@ -69,19 +71,32 @@ export const CadBlueprintSidebar: React.FC<CadBlueprintSidebarProps> = ({
       <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-xs font-bold uppercase tracking-wider text-cyan-300">
-            CAD Viewport &amp; Dimensions
+            CAD Viewport &amp; Labels
           </h2>
-          <button
-            onClick={onToggleDimensions}
-            className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition ${
-              showDimensions
-                ? "border-cyan-400 bg-cyan-500/20 text-cyan-200"
-                : "border-slate-700 bg-slate-800 text-slate-400"
-            }`}
-          >
-            <Ruler className="h-3 w-3" />
-            {showDimensions ? "mm Callouts ON" : "mm Callouts OFF"}
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={onTogglePinLabels}
+              className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition ${
+                showPinLabels
+                  ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                  : "border-slate-700 bg-slate-800 text-slate-400"
+              }`}
+            >
+              <Tag className="h-3 w-3" />
+              Pins
+            </button>
+            <button
+              onClick={onToggleDimensions}
+              className={`flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition ${
+                showDimensions
+                  ? "border-cyan-400 bg-cyan-500/20 text-cyan-200"
+                  : "border-slate-700 bg-slate-800 text-slate-400"
+              }`}
+            >
+              <Ruler className="h-3 w-3" />
+              mm
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-3 gap-1.5">
@@ -247,14 +262,6 @@ export const CadBlueprintSidebar: React.FC<CadBlueprintSidebarProps> = ({
           >
             <Download className="h-4 w-4" />
             {exportingZip ? "Exporting STL Bundle..." : "Download 3D-Printable STL Bundle"}
-          </button>
-
-          <button
-            onClick={onOpenBomInspector}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-cyan-400/50 bg-cyan-500/15 px-3 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25"
-          >
-            <Package className="h-4 w-4 text-cyan-300" />
-            Complete BOM Inspector (15 Subsystems / ₹55k)
           </button>
 
           <button

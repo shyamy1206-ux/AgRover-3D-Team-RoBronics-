@@ -127,10 +127,10 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
   );
 
   const wetness01 = Math.max(0, Math.min(1, (env.soilMoisturePct - 18) / 47));
-  const soilRoughness = 0.96 - wetness01 * 0.66;
-  const soilMetalness = 0.02 + wetness01 * 0.14;
+  const soilRoughness = 0.98 - wetness01 * 0.62;
+  const soilMetalness = 0.02 + wetness01 * 0.12;
   const soilTint = useMemo(() => {
-    const dry = new THREE.Color("#f3e8d8");
+    const dry = new THREE.Color("#d8b38c");
     const mud = new THREE.Color("#5a402c");
     return "#" + dry.lerp(mud, wetness01 * 0.85).getHexString();
   }, [wetness01]);
