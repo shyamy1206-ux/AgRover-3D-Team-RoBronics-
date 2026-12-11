@@ -1,26 +1,39 @@
 export type ComponentId =
-  | "frame_2020"
-  | "wheels_4wd"
-  | "og555_motors"
-  | "oe37_encoders"
-  | "mdd10a_drivers"
   | "rpi5"
+  | "active_cooler"
+  | "microsd_64gb"
   | "esp32_s3"
+  | "pi_cam_v3"
+  | "fpc_ribbon_cable"
   | "bno085_imu"
   | "neo_m8n_gnss"
   | "ultrasonic_sensors"
+  | "og555_motors"
+  | "oe37_encoders"
+  | "mdd10a_drivers"
+  | "wheels_4wd"
+  | "hex_hubs"
+  | "nema17_stepper"
+  | "tmc2209_driver"
   | "seed_hopper"
-  | "nema17_tmc2209"
   | "metering_wheel"
-  | "optical_drop_sensor"
   | "furrow_opener"
+  | "optical_drop_sensor"
   | "ds3225_arm"
   | "pca9685_driver"
+  | "arm_links_brackets"
   | "soil_probe"
-  | "pi_cam_v3"
+  | "max485_module"
   | "lifepo4_battery"
-  | "power_rails"
-  | "estop_button";
+  | "lifepo4_charger"
+  | "estop_button"
+  | "fuse_block_30a"
+  | "buck_5v5a"
+  | "ubec_6v10a"
+  | "xt60_harness"
+  | "frame_2020"
+  | "corner_gussets"
+  | "weatherproof_box";
 
 export type AppMode = "manual" | "farm" | "cad";
 export type CadDisplayMode = "solid" | "wireframe" | "xray";
@@ -146,18 +159,22 @@ export interface PlantInspectionRecord {
 
 export interface BomComponentInfo {
   id: ComponentId;
+  rowNumber: number;
+  subsystem: string;
+  subsystemTotalInr: number;
   name: string;
   category:
-    | "Chassis & Mobility"
-    | "Drivetrain"
-    | "Compute & MCU"
+    | "Main Compute & MCU"
     | "Navigation Sensors"
+    | "4WD Drivetrain & Tires"
     | "Precision Seeder"
-    | "3-DOF Inspection Arm"
-    | "Power & Safety";
+    | "3-DOF Arm & Soil Probe"
+    | "Power & Safety"
+    | "Chassis & Enclosure";
   qty: string;
   costInr: number;
   assemblyStep: number;
+  focusLocal: [number, number, number];
   specs: string;
   role: string;
   mountingSpec: string;

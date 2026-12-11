@@ -95,6 +95,14 @@ MDD_STANDOFF_H = 6.0
 MDD_STANDOFF_OD = 6.5
 MDD_HOLE_DIA = 3.2  # M3
 
+# PCA9685 16-Channel PWM Driver (62 x 25 mm, 55 x 14 mm M2.5 pattern)
+PCA_CX, PCA_CY = 52.0, 8.0
+PCA_HOLE_PX, PCA_HOLE_PY = 55.0, 14.0
+
+# MAX485 TTL-to-RS485 Transceiver Module (44 x 18 mm, 28 x 12 mm M2.5 pattern)
+MAX485_CX, MAX485_CY = -36.0, -8.0
+MAX485_HOLE_PX, MAX485_HOLE_PY = 28.0, 12.0
+
 
 # ---------------------------------------------------------------------------
 # Geometry Helpers
@@ -579,6 +587,22 @@ def build_electronics_plate() -> cq.Workplane:
         bosses.extend(b)
         holes.extend(h)
 
+    # 3b. PCA9685 16-Channel Servo Driver standoffs (M2.5)
+    b, h = _add_standoff_group(
+        PCA_CX, PCA_CY, PCA_HOLE_PX, PCA_HOLE_PY,
+        PLATE_THICKNESS, IMU_STANDOFF_H, IMU_STANDOFF_OD, IMU_HOLE_DIA,
+    )
+    bosses.extend(b)
+    holes.extend(h)
+
+    # 3c. MAX485 TTL-to-RS485 Transceiver standoffs (M2.5)
+    b, h = _add_standoff_group(
+        MAX485_CX, MAX485_CY, MAX485_HOLE_PX, MAX485_HOLE_PY,
+        PLATE_THICKNESS, IMU_STANDOFF_H, IMU_STANDOFF_OD, IMU_HOLE_DIA,
+    )
+    bosses.extend(b)
+    holes.extend(h)
+
     # 4. ESP32-S3 DevKitC-1 elevated cradle posts (8 mm height for underside pin headers)
     post_size = 5.0
     wall_t = 2.0
@@ -639,14 +663,16 @@ def build_electronics_plate() -> cq.Workplane:
             )
         )
 
-    # Cable routing & ventilation slots in clear zones between boards
+    # Cable routing, power-rail retention (30A Fuse / 5V Buck / 6V UBEC / TMC2209) & vent slots
     cable_slots = [
         (0.0, -54.0, 10.0, 40.0),    # Between left and right MDD10A drivers
         (-46.0, 56.0, 40.0, 26.0),   # Ventilation cutout under Raspberry Pi 5
-        (52.0, 25.0, 36.0, 8.0),     # Cable slot between ESP32-S3 and right MDD10A
-        (-46.0, 15.0, 36.0, 8.0),    # Cable slot between RPi 5 and left MDD10A
+        (52.0, 25.0, 36.0, 8.0),     # Cable slot between ESP32-S3 and PCA9685
+        (-46.0, 15.0, 36.0, 8.0),    # Cable slot between RPi 5 and MAX485 bay
         (52.0, 76.0, 8.0, 4.0),      # Zip-tie retention slot beside ESP32-S3
-        (52.0, 36.0, 8.0, 4.0),
+        (52.0, 36.0, 8.0, 4.0),      # Power rail retention slot (5V Buck / 6V UBEC)
+        (-86.0, -6.0, 8.0, 4.0),     # 30A fuse block / XT60 tie slot
+        (-86.0, 14.0, 8.0, 4.0),     # TMC2209 carrier zip-tie retention slot
     ]
     for sx, sy, sw, sh in cable_slots:
         slot_wp = (

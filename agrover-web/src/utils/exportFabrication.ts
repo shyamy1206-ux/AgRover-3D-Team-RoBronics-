@@ -192,11 +192,13 @@ export async function downloadSingleStl(filename: string): Promise<void> {
 
 export function exportCompleteBomCsv(): void {
   const headers = [
-    "Assembly_Step",
+    "BOM_Row",
     "Subsystem",
+    "Subsystem_Budget_INR",
+    "Assembly_Step",
     "Component_Name",
     "Quantity",
-    "Cost_INR",
+    "Allocated_Cost_INR",
     "Specs",
     "Mechanical_Mounting_Spec",
     "Pinout_Wiring_Spec",
@@ -206,11 +208,13 @@ export function exportCompleteBomCsv(): void {
     return `"${s}"`;
   };
   const rows = [...BOM_LIST]
-    .sort((a, b) => a.assemblyStep - b.assemblyStep)
+    .sort((a, b) => a.rowNumber - b.rowNumber || a.assemblyStep - b.assemblyStep)
     .map((item) =>
       [
+        item.rowNumber,
+        item.subsystem,
+        item.subsystemTotalInr,
         item.assemblyStep,
-        item.category,
         item.name,
         item.qty,
         item.costInr,

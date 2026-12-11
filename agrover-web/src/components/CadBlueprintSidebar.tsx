@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Download,
   FileSpreadsheet,
+  Package,
   Ruler,
   Layers,
   Cable,
@@ -29,6 +30,7 @@ interface CadBlueprintSidebarProps {
   onToggleDimensions: () => void;
   wiring: WiringOverlayState;
   onToggleWiring: (key: keyof WiringOverlayState) => void;
+  onOpenBomInspector: () => void;
 }
 
 export const CadBlueprintSidebar: React.FC<CadBlueprintSidebarProps> = ({
@@ -42,6 +44,7 @@ export const CadBlueprintSidebar: React.FC<CadBlueprintSidebarProps> = ({
   onToggleDimensions,
   wiring,
   onToggleWiring,
+  onOpenBomInspector,
 }) => {
   const [exportingZip, setExportingZip] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
@@ -244,6 +247,14 @@ export const CadBlueprintSidebar: React.FC<CadBlueprintSidebarProps> = ({
           >
             <Download className="h-4 w-4" />
             {exportingZip ? "Exporting STL Bundle..." : "Download 3D-Printable STL Bundle"}
+          </button>
+
+          <button
+            onClick={onOpenBomInspector}
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-cyan-400/50 bg-cyan-500/15 px-3 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25"
+          >
+            <Package className="h-4 w-4 text-cyan-300" />
+            Complete BOM Inspector (15 Subsystems / ₹55k)
           </button>
 
           <button

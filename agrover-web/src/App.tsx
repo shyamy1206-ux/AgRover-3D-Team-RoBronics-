@@ -2,6 +2,7 @@ import React, { Suspense, useCallback, useEffect, useRef, useState } from "react
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
+import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import {
   Play,
   Layers,
@@ -58,6 +59,7 @@ import { CadBlueprintOverlays } from "./components/CadBlueprintOverlays";
 import { ArmReachEnvelope } from "./components/ArmReachEnvelope";
 import { EngineeringPanels } from "./components/EngineeringPanels";
 import { StackSelectorHud } from "./components/StackSelectorHud";
+import { CameraFocusRig } from "./components/CameraFocusRig";
 import { CropScanGalleryModal } from "./components/CropScanGalleryModal";
 import { InspectionCard } from "./components/InspectionCard";
 import { FarmTelemetryLog } from "./components/FarmTelemetryLog";
@@ -142,6 +144,10 @@ export function App() {
   const [xray, setXray] = useState(false);
   const [showPip, setShowPip] = useState(true);
   const [bomOpen, setBomOpen] = useState(false);
+  const [focusRequest, setFocusRequest] = useState<{
+    id: ComponentId;
+    seq: number;
+  } | null>(null);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>("ultra");
   const [cinemaMode, setCinemaMode] = useState(false);
@@ -201,6 +207,7 @@ export function App() {
   const seedWheelAngleRef = useRef(0);
   const seedWheelTargetRef = useRef(0);
   const piCamRef = useRef<THREE.PerspectiveCamera>(null);
+  const orbitRef = useRef<OrbitControlsImpl | null>(null);
   const captureReqRef = useRef<CaptureRequest | null>(null);
   const latestSnapshotsRef = useRef<ScanSnapshot[]>([]);
   const seedIdRef = useRef(1);
@@ -712,7 +719,7 @@ export function App() {
             className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
           >
             <Package className="h-3.5 w-3.5 text-emerald-400" />
-            ₹55k BOM
+            Complete BOM (₹55k)
           </button>
 
           <button
@@ -783,11 +790,18 @@ export function App() {
               </Suspense>
 
               <OrbitControls
+                ref={orbitRef}
                 makeDefault
-                target={farmMode ? [uiTelemetry.x, 0.14, uiTelemetry.z] : [0.04, 0.16, 0]}
                 maxPolarAngle={Math.PI / 2 - 0.03}
-                minDistance={0.3}
+                minDistance={0.22}
                 maxDistance={6.5}
+              />
+              <CameraFocusRig
+                farmMode={farmMode}
+                hasSelection={selectedId !== null}
+                focusRequest={focusRequest}
+                telemetryRef={telemetryRef}
+                orbitRef={orbitRef}
               />
 
               <Suspense fallback={null}>
@@ -819,6 +833,7 @@ export function App() {
                   explodeFactor={effectiveExplode}
                   cadDisplayMode={effectiveDisplayMode}
                   assemblyStep={effectiveStep}
+                  showChargerDock={cadMode || appMode === "manual"}
                   telemetryRef={telemetryRef}
                   armPoseRef={armPoseRef}
                   wheelAnglesRef={wheelAnglesRef}
@@ -1050,6 +1065,7 @@ export function App() {
               onToggleWiring={(key) =>
                 setWiringOverlay((prev) => ({ ...prev, [key]: !prev[key] }))
               }
+              onOpenBomInspector={() => setBomOpen(true)}
             />
           ) : (
             <ControlSidebar
@@ -1075,7 +1091,10 @@ export function App() {
       <BomDrawer
         open={bomOpen}
         selectedId={selectedId}
-        onSelect={(id) => setSelectedId(id)}
+        onSelectAndFocus={(id) => {
+          setSelectedId(id);
+          setFocusRequest((prev) => ({ id, seq: (prev?.seq ?? 0) + 1 }));
+        }}
         onClose={() => setBomOpen(false)}
       />
 

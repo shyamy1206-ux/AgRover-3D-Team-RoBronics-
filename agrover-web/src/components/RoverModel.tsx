@@ -14,6 +14,7 @@ interface RoverModelProps {
   explodeFactor: number; // 0..1
   cadDisplayMode: CadDisplayMode;
   assemblyStep: number; // 1..7
+  showChargerDock?: boolean;
   telemetryRef: React.MutableRefObject<RoverTelemetry>;
   armPoseRef: React.MutableRefObject<ArmPose>;
   wheelAnglesRef: React.MutableRefObject<[number, number, number, number]>;
@@ -99,6 +100,7 @@ export const RoverModel: React.FC<RoverModelProps> = ({
   explodeFactor,
   cadDisplayMode,
   assemblyStep,
+  showChargerDock = false,
   telemetryRef,
   armPoseRef,
   wheelAnglesRef,
@@ -148,6 +150,7 @@ export const RoverModel: React.FC<RoverModelProps> = ({
   const armBaseGrpRef = useRef<THREE.Group>(null);
   const wheelOffsetsRef = useRef<(THREE.Group | null)[]>([null, null, null, null]);
   const seedSlideRef = useRef<THREE.Group>(null);
+  const coverLidRef = useRef<THREE.Group>(null);
 
   const highlightEmissive = (id: ComponentId, baseHex = "#000000") => {
     if (selectedId === id) return "#38bdf8";
@@ -263,6 +266,7 @@ export const RoverModel: React.FC<RoverModelProps> = ({
     if (hopperGrpRef.current) hopperGrpRef.current.position.z = e * 0.11;
     if (seedSlideRef.current) seedSlideRef.current.position.y = e * 0.075;
     if (armBaseGrpRef.current) armBaseGrpRef.current.position.z = e * 0.09;
+    if (coverLidRef.current) coverLidRef.current.position.z = e * 0.14;
 
     const wheelDirs = [1, -1, 1, -1];
     for (let i = 0; i < 4; i++) {
@@ -333,27 +337,52 @@ export const RoverModel: React.FC<RoverModelProps> = ({
             )}
             {[-1, 1].map((sx) =>
               [-1, 1].map((sy) => (
-                <group key={`rz_${sx}_${sy}`}>
+                <mesh
+                  key={`rz_${sx}_${sy}`}
+                  position={[sx * hx, sy * hy, 0]}
+                  castShadow
+                  receiveShadow
+                >
+                  <boxGeometry args={[EXT, EXT, CHASSIS_HGT - 2 * EXT]} />
+                  <meshStandardMaterial
+                    color="#cbd5e1"
+                    emissive={highlightEmissive("frame_2020")}
+                    emissiveIntensity={highlightIntensity("frame_2020")}
+                    {...frameProps}
+                  />
+                </mesh>
+              ))
+            )}
+          </HotspotGroup>
+
+          {/* Distinct Clickable 2020 Corner L-Gussets & Brackets (8x) */}
+          <HotspotGroup
+            id="corner_gussets"
+            selectedId={selectedId}
+            hoveredId={hoveredId}
+            onSelect={onSelect}
+            onHover={onHover}
+          >
+            {[-1, 1].map((sx) =>
+              [-1, 1].map((sy) =>
+                [-1, 1].map((sz) => (
                   <mesh
-                    position={[sx * hx, sy * hy, 0]}
+                    key={`cg_${sx}_${sy}_${sz}`}
+                    position={[sx * (hx - 0.015), sy * (hy - 0.015), sz * (hz - 0.014)]}
                     castShadow
-                    receiveShadow
                   >
-                    <boxGeometry args={[EXT, EXT, CHASSIS_HGT - 2 * EXT]} />
+                    <boxGeometry args={[0.022, 0.022, 0.022]} />
                     <meshStandardMaterial
-                      color="#cbd5e1"
-                      emissive={highlightEmissive("frame_2020")}
-                      emissiveIntensity={highlightIntensity("frame_2020")}
-                      {...frameProps}
+                      color="#64748b"
+                      metalness={0.7}
+                      roughness={0.35}
+                      emissive={highlightEmissive("corner_gussets")}
+                      emissiveIntensity={highlightIntensity("corner_gussets")}
+                      wireframe={wireframe}
                     />
                   </mesh>
-                  {/* 2020 Corner L-Gusset Bracket */}
-                  <mesh position={[sx * (hx - 0.014), sy * (hy - 0.014), hz - 0.014]}>
-                    <boxGeometry args={[0.022, 0.022, 0.022]} />
-                    <meshStandardMaterial color="#64748b" wireframe={wireframe} />
-                  </mesh>
-                </group>
-              ))
+                ))
+              )
             )}
           </HotspotGroup>
 
@@ -401,30 +430,120 @@ export const RoverModel: React.FC<RoverModelProps> = ({
               </mesh>
             </HotspotGroup>
 
-            {/* 30A Fuse, XT60 & Buck/UBEC Power Rails */}
+            {/* Row 14 — Power & Safety: 30A Blade Fuse Block, 5V/5A Buck, 6V/10A UBEC & XT60 Harness */}
             <HotspotGroup
-              id="power_rails"
+              id="fuse_block_30a"
               selectedId={selectedId}
               hoveredId={hoveredId}
               onSelect={onSelect}
               onHover={onHover}
-              position={[-0.125, 0, -0.02]}
+              position={[-0.095, -0.042, -0.015]}
             >
               <mesh castShadow>
-                <boxGeometry args={[0.045, 0.095, 0.016]} />
+                <boxGeometry args={[0.026, 0.024, 0.018]} />
                 <meshStandardMaterial
-                  color="#b45309"
-                  emissive={highlightEmissive("power_rails")}
-                  emissiveIntensity={highlightIntensity("power_rails")}
+                  color="#eab308"
+                  emissive={highlightEmissive("fuse_block_30a")}
+                  emissiveIntensity={highlightIntensity("fuse_block_30a")}
                   wireframe={wireframe}
                 />
               </mesh>
-              {/* 30A Fuse Block & XT60 */}
-              <mesh position={[0.045, -0.04, 0.005]}>
-                <boxGeometry args={[0.024, 0.022, 0.018]} />
-                <meshStandardMaterial color="#eab308" wireframe={wireframe} />
+              <mesh position={[0, 0, 0.01]}>
+                <boxGeometry args={[0.018, 0.008, 0.006]} />
+                <meshStandardMaterial color="#22c55e" wireframe={wireframe} />
               </mesh>
             </HotspotGroup>
+
+            <HotspotGroup
+              id="buck_5v5a"
+              selectedId={selectedId}
+              hoveredId={hoveredId}
+              onSelect={onSelect}
+              onHover={onHover}
+              position={[-0.125, 0.032, -0.018]}
+            >
+              <mesh castShadow>
+                <boxGeometry args={[0.038, 0.034, 0.016]} />
+                <meshStandardMaterial
+                  color="#b45309"
+                  metalness={0.45}
+                  emissive={highlightEmissive("buck_5v5a")}
+                  emissiveIntensity={highlightIntensity("buck_5v5a")}
+                  wireframe={wireframe}
+                />
+              </mesh>
+            </HotspotGroup>
+
+            <HotspotGroup
+              id="ubec_6v10a"
+              selectedId={selectedId}
+              hoveredId={hoveredId}
+              onSelect={onSelect}
+              onHover={onHover}
+              position={[-0.125, -0.012, -0.018]}
+            >
+              <mesh castShadow>
+                <boxGeometry args={[0.042, 0.036, 0.016]} />
+                <meshStandardMaterial
+                  color="#ea580c"
+                  metalness={0.35}
+                  emissive={highlightEmissive("ubec_6v10a")}
+                  emissiveIntensity={highlightIntensity("ubec_6v10a")}
+                  wireframe={wireframe}
+                />
+              </mesh>
+            </HotspotGroup>
+
+            <HotspotGroup
+              id="xt60_harness"
+              selectedId={selectedId}
+              hoveredId={hoveredId}
+              onSelect={onSelect}
+              onHover={onHover}
+              position={[-0.045, -0.045, -0.025]}
+            >
+              <mesh castShadow>
+                <boxGeometry args={[0.022, 0.016, 0.012]} />
+                <meshStandardMaterial
+                  color="#facc15"
+                  emissive={highlightEmissive("xt60_harness")}
+                  emissiveIntensity={highlightIntensity("xt60_harness")}
+                  wireframe={wireframe}
+                />
+              </mesh>
+              <mesh position={[-0.024, 0.012, 0]} rotation={[0, 0, 0.45]}>
+                <cylinderGeometry args={[0.004, 0.004, 0.048, 8]} />
+                <meshStandardMaterial color="#dc2626" wireframe={wireframe} />
+              </mesh>
+            </HotspotGroup>
+
+            {/* Row 13 — 14.6V 5A Smart LiFePO4 Charger (shown in CAD Blueprint / Bench Dock view) */}
+            {showChargerDock && (
+              <HotspotGroup
+                id="lifepo4_charger"
+                selectedId={selectedId}
+                hoveredId={hoveredId}
+                onSelect={onSelect}
+                onHover={onHover}
+                position={[0.34, -0.06, -CHASSIS_HGT / 2 + 0.01]}
+              >
+                <mesh castShadow>
+                  <boxGeometry args={[0.11, 0.072, 0.044]} />
+                  <meshStandardMaterial
+                    color="#334155"
+                    metalness={0.55}
+                    roughness={0.35}
+                    emissive={highlightEmissive("lifepo4_charger")}
+                    emissiveIntensity={highlightIntensity("lifepo4_charger")}
+                    wireframe={wireframe}
+                  />
+                </mesh>
+                <mesh position={[0.03, 0.018, 0.023]}>
+                  <sphereGeometry args={[0.0045, 10, 10]} />
+                  <meshStandardMaterial color="#22c55e" emissive="#22c55e" emissiveIntensity={1.4} />
+                </mesh>
+              </HotspotGroup>
+            )}
           </group>
 
           {/* 3. Step 4 — SmartElex BNO085 9-DOF IMU strictly at Rover CoM (0, 0, 0) */}
@@ -452,56 +571,156 @@ export const RoverModel: React.FC<RoverModelProps> = ({
             </HotspotGroup>
           </group>
 
-          {/* 4. Electronics Deck (Step 1 Plate, Step 2 MDD10A, Step 3 E-Stop, Step 4 Pi5 + ESP32-S3) */}
+          {/* 4. Electronics Deck (Step 1 Weatherproof Box + Carrier Plate, Step 2 MDD10A, Step 3 E-Stop, Step 4 Pi5 + Cooler + SD + ESP32 + MAX485) */}
           <group ref={electronicsGrpRef}>
-            <mesh
-              geometry={electronicsPlateGeo}
-              position={[0, 0, CHASSIS_HGT / 2 - 0.015]}
-              scale={[0.001, 0.001, 0.001]}
-              receiveShadow
+            <HotspotGroup
+              id="weatherproof_box"
+              selectedId={selectedId}
+              hoveredId={hoveredId}
+              onSelect={onSelect}
+              onHover={onHover}
             >
-              <meshStandardMaterial
-                color="#1e293b"
-                roughness={0.55}
-                wireframe={wireframe}
-                transparent={xray}
-                opacity={xray ? 0.5 : 1}
-              />
-            </mesh>
+              <mesh
+                geometry={electronicsPlateGeo}
+                position={[0, 0, CHASSIS_HGT / 2 - 0.015]}
+                scale={[0.001, 0.001, 0.001]}
+                receiveShadow
+              >
+                <meshStandardMaterial
+                  color="#1e293b"
+                  roughness={0.55}
+                  emissive={highlightEmissive("weatherproof_box")}
+                  emissiveIntensity={highlightIntensity("weatherproof_box")}
+                  wireframe={wireframe}
+                  transparent={xray}
+                  opacity={xray ? 0.5 : 1}
+                />
+              </mesh>
+              {/* Translucent IP54 Gasketed Polycarbonate Enclosure Cover (lifts in Exploded view) */}
+              <group ref={coverLidRef}>
+                <mesh position={[0, 0, CHASSIS_HGT / 2 + 0.016]}>
+                  <boxGeometry args={[0.236, 0.214, 0.044]} />
+                  <meshStandardMaterial
+                    color="#94a3b8"
+                    roughness={0.25}
+                    metalness={0.1}
+                    transparent
+                    opacity={xray ? 0.1 : selectedId === "weatherproof_box" ? 0.34 : 0.16}
+                    depthWrite={false}
+                    emissive={highlightEmissive("weatherproof_box")}
+                    emissiveIntensity={highlightIntensity("weatherproof_box")}
+                    wireframe={wireframe}
+                  />
+                </mesh>
+              </group>
+            </HotspotGroup>
 
-            {/* Step 4: Raspberry Pi 5 (8GB) + Active Cooler + 64GB SD */}
+            {/* Step 4: Raspberry Pi 5 (8GB) + Separate Clickable Active Cooler + 64GB microSD Card */}
             <group visible={assemblyStep >= 4}>
+              <group position={[-0.046, 0.056, CHASSIS_HGT / 2 - 0.002]}>
+                <HotspotGroup
+                  id="rpi5"
+                  selectedId={selectedId}
+                  hoveredId={hoveredId}
+                  onSelect={onSelect}
+                  onHover={onHover}
+                >
+                  <mesh castShadow>
+                    <boxGeometry args={[0.085, 0.056, 0.008]} />
+                    <meshStandardMaterial
+                      color="#15803d"
+                      emissive={highlightEmissive("rpi5")}
+                      emissiveIntensity={highlightIntensity("rpi5")}
+                      wireframe={wireframe}
+                    />
+                  </mesh>
+                  {/* Dual USB3 & GbE I/O shield cans */}
+                  <mesh position={[0.036, -0.016, 0.006]}>
+                    <boxGeometry args={[0.014, 0.014, 0.01]} />
+                    <meshStandardMaterial color="#cbd5e1" metalness={0.8} roughness={0.2} />
+                  </mesh>
+                  <mesh position={[0.036, 0.002, 0.006]}>
+                    <boxGeometry args={[0.014, 0.014, 0.01]} />
+                    <meshStandardMaterial color="#cbd5e1" metalness={0.8} roughness={0.2} />
+                  </mesh>
+                </HotspotGroup>
+
+                {/* Distinct Official Active Cooler (Heatsink + Radial Blower Fan) */}
+                <HotspotGroup
+                  id="active_cooler"
+                  selectedId={selectedId}
+                  hoveredId={hoveredId}
+                  onSelect={onSelect}
+                  onHover={onHover}
+                  position={[0.005, 0, 0.01]}
+                >
+                  <mesh castShadow>
+                    <boxGeometry args={[0.056, 0.044, 0.012]} />
+                    <meshStandardMaterial
+                      color="#94a3b8"
+                      metalness={0.75}
+                      roughness={0.28}
+                      emissive={highlightEmissive("active_cooler")}
+                      emissiveIntensity={highlightIntensity("active_cooler")}
+                      wireframe={wireframe}
+                    />
+                  </mesh>
+                  <group ref={fanRef} position={[0, 0, 0.007]}>
+                    <mesh>
+                      <boxGeometry args={[0.032, 0.006, 0.003]} />
+                      <meshStandardMaterial color="#0f172a" />
+                    </mesh>
+                    <mesh>
+                      <boxGeometry args={[0.006, 0.032, 0.003]} />
+                      <meshStandardMaterial color="#0f172a" />
+                    </mesh>
+                  </group>
+                </HotspotGroup>
+
+                {/* Distinct 64GB A2/U3 microSD Card inserted in underside SD slot */}
+                <HotspotGroup
+                  id="microsd_64gb"
+                  selectedId={selectedId}
+                  hoveredId={hoveredId}
+                  onSelect={onSelect}
+                  onHover={onHover}
+                  position={[-0.044, 0, -0.004]}
+                >
+                  <mesh castShadow>
+                    <boxGeometry args={[0.016, 0.012, 0.0025]} />
+                    <meshStandardMaterial
+                      color="#dc2626"
+                      roughness={0.35}
+                      emissive={highlightEmissive("microsd_64gb")}
+                      emissiveIntensity={highlightIntensity("microsd_64gb")}
+                      wireframe={wireframe}
+                    />
+                  </mesh>
+                </HotspotGroup>
+              </group>
+
+              {/* MAX485 TTL-to-RS485 Transceiver Module inside Electronics Bay */}
               <HotspotGroup
-                id="rpi5"
+                id="max485_module"
                 selectedId={selectedId}
                 hoveredId={hoveredId}
                 onSelect={onSelect}
                 onHover={onHover}
-                position={[-0.046, 0.056, CHASSIS_HGT / 2 - 0.002]}
+                position={[0.015, 0.025, CHASSIS_HGT / 2 - 0.001]}
               >
                 <mesh castShadow>
-                  <boxGeometry args={[0.085, 0.056, 0.008]} />
+                  <boxGeometry args={[0.044, 0.018, 0.006]} />
                   <meshStandardMaterial
-                    color="#15803d"
-                    emissive={highlightEmissive("rpi5")}
-                    emissiveIntensity={highlightIntensity("rpi5")}
+                    color="#16a34a"
+                    emissive={highlightEmissive("max485_module")}
+                    emissiveIntensity={highlightIntensity("max485_module")}
                     wireframe={wireframe}
                   />
                 </mesh>
-                <mesh position={[0.005, 0, 0.01]} castShadow>
-                  <boxGeometry args={[0.056, 0.044, 0.012]} />
-                  <meshStandardMaterial color="#94a3b8" metalness={0.7} roughness={0.3} wireframe={wireframe} />
+                <mesh position={[0.015, 0, 0.005]}>
+                  <boxGeometry args={[0.01, 0.012, 0.008]} />
+                  <meshStandardMaterial color="#2563eb" wireframe={wireframe} />
                 </mesh>
-                <group ref={fanRef} position={[0.005, 0, 0.017]}>
-                  <mesh>
-                    <boxGeometry args={[0.032, 0.006, 0.003]} />
-                    <meshStandardMaterial color="#0f172a" />
-                  </mesh>
-                  <mesh>
-                    <boxGeometry args={[0.006, 0.032, 0.003]} />
-                    <meshStandardMaterial color="#0f172a" />
-                  </mesh>
-                </group>
               </HotspotGroup>
 
               {/* Step 4: ESP32-S3 DevKitC-1 */}
@@ -737,6 +956,28 @@ export const RoverModel: React.FC<RoverModelProps> = ({
                 </mesh>
               </HotspotGroup>
 
+              {/* Distinct 4x Metal Hex Hubs (6 mm D-bore couplers) */}
+              <HotspotGroup
+                id="hex_hubs"
+                selectedId={selectedId}
+                hoveredId={hoveredId}
+                onSelect={onSelect}
+                onHover={onHover}
+                position={[x, y - sy * 0.028, WHEEL_Z_REL]}
+              >
+                <mesh castShadow>
+                  <cylinderGeometry args={[0.014, 0.014, 0.018, 6]} />
+                  <meshStandardMaterial
+                    color="#cbd5e1"
+                    metalness={0.85}
+                    roughness={0.22}
+                    emissive={highlightEmissive("hex_hubs")}
+                    emissiveIntensity={highlightIntensity("hex_hubs")}
+                    wireframe={wireframe}
+                  />
+                </mesh>
+              </HotspotGroup>
+
               <group
                 ref={(el) => {
                   wheelOffsetsRef.current[idx] = el;
@@ -829,7 +1070,7 @@ export const RoverModel: React.FC<RoverModelProps> = ({
               </group>
 
               <HotspotGroup
-                id="nema17_tmc2209"
+                id="nema17_stepper"
                 selectedId={selectedId}
                 hoveredId={hoveredId}
                 onSelect={onSelect}
@@ -840,15 +1081,35 @@ export const RoverModel: React.FC<RoverModelProps> = ({
                   <boxGeometry args={[0.042, 0.04, 0.042]} />
                   <meshStandardMaterial
                     color="#334155"
-                    metalness={0.4}
-                    emissive={highlightEmissive("nema17_tmc2209")}
-                    emissiveIntensity={highlightIntensity("nema17_tmc2209")}
+                    metalness={0.45}
+                    emissive={highlightEmissive("nema17_stepper")}
+                    emissiveIntensity={highlightIntensity("nema17_stepper")}
                     wireframe={wireframe}
                   />
                 </mesh>
-                <mesh position={[0, -0.023, 0]}>
-                  <boxGeometry args={[0.02, 0.005, 0.015]} />
-                  <meshStandardMaterial color="#0284c7" wireframe={wireframe} />
+              </HotspotGroup>
+
+              {/* Separate Clickable TMC2209 Silent Stepper Driver with Anodized Heatsink */}
+              <HotspotGroup
+                id="tmc2209_driver"
+                selectedId={selectedId}
+                hoveredId={hoveredId}
+                onSelect={onSelect}
+                onHover={onHover}
+                position={[0, -0.068, -0.025]}
+              >
+                <mesh castShadow>
+                  <boxGeometry args={[0.02, 0.015, 0.004]} />
+                  <meshStandardMaterial
+                    color="#0284c7"
+                    emissive={highlightEmissive("tmc2209_driver")}
+                    emissiveIntensity={highlightIntensity("tmc2209_driver")}
+                    wireframe={wireframe}
+                  />
+                </mesh>
+                <mesh position={[0, 0, 0.006]} castShadow>
+                  <boxGeometry args={[0.012, 0.01, 0.009]} />
+                  <meshStandardMaterial color="#38bdf8" metalness={0.75} roughness={0.25} wireframe={wireframe} />
                 </mesh>
               </HotspotGroup>
 
@@ -905,11 +1166,11 @@ export const RoverModel: React.FC<RoverModelProps> = ({
             </group>
           </group>
 
-          {/* 9. Step 6 — 3-DOF Inspection Arm (DS3225 Servos + PCA9685 + RS485 Probe + Pi Camera 3) */}
+          {/* 9. Step 6 — 3-DOF Inspection Arm (DS3225 Servos + PETG Links + PCA9685 + RS485 Probe + Pi Camera 3 + FPC Ribbon) */}
           <group ref={armBaseGrpRef} visible={assemblyStep >= 6}>
             <group position={[0.145, 0, CHASSIS_HGT / 2]}>
               <HotspotGroup
-                id="ds3225_arm"
+                id="arm_links_brackets"
                 selectedId={selectedId}
                 hoveredId={hoveredId}
                 onSelect={onSelect}
@@ -918,8 +1179,31 @@ export const RoverModel: React.FC<RoverModelProps> = ({
                 <mesh geometry={armBaseGeo} scale={[0.001, 0.001, 0.001]} castShadow>
                   <meshStandardMaterial
                     color="#334155"
+                    emissive={highlightEmissive("arm_links_brackets")}
+                    emissiveIntensity={highlightIntensity("arm_links_brackets")}
+                    wireframe={wireframe}
+                  />
+                </mesh>
+              </HotspotGroup>
+
+              {/* Base Yaw DS3225 Servo #1 */}
+              <HotspotGroup
+                id="ds3225_arm"
+                selectedId={selectedId}
+                hoveredId={hoveredId}
+                onSelect={onSelect}
+                onHover={onHover}
+                position={[0, 0, 0.014]}
+              >
+                <mesh castShadow>
+                  <boxGeometry args={[0.04, 0.02, 0.038]} />
+                  <meshStandardMaterial
+                    color="#1e3a8a"
+                    metalness={0.35}
+                    roughness={0.4}
                     emissive={highlightEmissive("ds3225_arm")}
                     emissiveIntensity={highlightIntensity("ds3225_arm")}
+                    wireframe={wireframe}
                   />
                 </mesh>
               </HotspotGroup>
@@ -939,6 +1223,7 @@ export const RoverModel: React.FC<RoverModelProps> = ({
                     color="#2563eb"
                     emissive={highlightEmissive("pca9685_driver")}
                     emissiveIntensity={highlightIntensity("pca9685_driver")}
+                    wireframe={wireframe}
                   />
                 </mesh>
               </HotspotGroup>
@@ -946,7 +1231,7 @@ export const RoverModel: React.FC<RoverModelProps> = ({
               {/* Joint 1: Base Yaw */}
               <group ref={armYawRef} position={[0, 0, 0.044]}>
                 <HotspotGroup
-                  id="ds3225_arm"
+                  id="arm_links_brackets"
                   selectedId={selectedId}
                   hoveredId={hoveredId}
                   onSelect={onSelect}
@@ -956,16 +1241,43 @@ export const RoverModel: React.FC<RoverModelProps> = ({
                     <cylinderGeometry args={[0.022, 0.022, 0.032, 20]} />
                     <meshStandardMaterial
                       color="#16a34a"
+                      emissive={highlightEmissive("arm_links_brackets")}
+                      emissiveIntensity={highlightIntensity("arm_links_brackets")}
+                      wireframe={wireframe}
+                    />
+                  </mesh>
+                </HotspotGroup>
+
+                {/* Shoulder DS3225 Servo #2 + 25T CNC Horn */}
+                <HotspotGroup
+                  id="ds3225_arm"
+                  selectedId={selectedId}
+                  hoveredId={hoveredId}
+                  onSelect={onSelect}
+                  onHover={onHover}
+                  position={[0, -0.018, 0.03]}
+                >
+                  <mesh castShadow>
+                    <boxGeometry args={[0.04, 0.02, 0.038]} />
+                    <meshStandardMaterial
+                      color="#1e3a8a"
+                      metalness={0.35}
+                      roughness={0.4}
                       emissive={highlightEmissive("ds3225_arm")}
                       emissiveIntensity={highlightIntensity("ds3225_arm")}
+                      wireframe={wireframe}
                     />
+                  </mesh>
+                  <mesh position={[0, 0.012, 0]}>
+                    <cylinderGeometry args={[0.01, 0.01, 0.005, 16]} />
+                    <meshStandardMaterial color="#dc2626" metalness={0.6} />
                   </mesh>
                 </HotspotGroup>
 
                 {/* Joint 2: Shoulder Pitch -> 130 mm Upper Link */}
                 <group ref={armShoulderRef} position={[0, 0, 0.03]}>
                   <HotspotGroup
-                    id="ds3225_arm"
+                    id="arm_links_brackets"
                     selectedId={selectedId}
                     hoveredId={hoveredId}
                     onSelect={onSelect}
@@ -979,17 +1291,64 @@ export const RoverModel: React.FC<RoverModelProps> = ({
                     >
                       <meshStandardMaterial
                         color="#22c55e"
-                        emissive={highlightEmissive("ds3225_arm")}
-                        emissiveIntensity={highlightIntensity("ds3225_arm")}
+                        emissive={highlightEmissive("arm_links_brackets")}
+                        emissiveIntensity={highlightIntensity("arm_links_brackets")}
                         {...shellProps}
                       />
+                    </mesh>
+                  </HotspotGroup>
+
+                  {/* FPC CSI Ribbon Cable segment along Upper Link */}
+                  <HotspotGroup
+                    id="fpc_ribbon_cable"
+                    selectedId={selectedId}
+                    hoveredId={hoveredId}
+                    onSelect={onSelect}
+                    onHover={onHover}
+                    position={[0.065, -0.02, 0.013]}
+                  >
+                    <mesh>
+                      <boxGeometry args={[0.125, 0.002, 0.015]} />
+                      <meshStandardMaterial
+                        color="#f59e0b"
+                        roughness={0.35}
+                        emissive={highlightEmissive("fpc_ribbon_cable", "#b45309")}
+                        emissiveIntensity={highlightIntensity("fpc_ribbon_cable", 0.25)}
+                        wireframe={wireframe}
+                      />
+                    </mesh>
+                  </HotspotGroup>
+
+                  {/* Elbow DS3225 Servo #3 + 25T CNC Horn */}
+                  <HotspotGroup
+                    id="ds3225_arm"
+                    selectedId={selectedId}
+                    hoveredId={hoveredId}
+                    onSelect={onSelect}
+                    onHover={onHover}
+                    position={[0.13, -0.02, 0]}
+                  >
+                    <mesh castShadow>
+                      <boxGeometry args={[0.04, 0.02, 0.038]} />
+                      <meshStandardMaterial
+                        color="#1e3a8a"
+                        metalness={0.35}
+                        roughness={0.4}
+                        emissive={highlightEmissive("ds3225_arm")}
+                        emissiveIntensity={highlightIntensity("ds3225_arm")}
+                        wireframe={wireframe}
+                      />
+                    </mesh>
+                    <mesh position={[0, -0.012, 0]}>
+                      <cylinderGeometry args={[0.01, 0.01, 0.005, 16]} />
+                      <meshStandardMaterial color="#dc2626" metalness={0.6} />
                     </mesh>
                   </HotspotGroup>
 
                   {/* Joint 3: Elbow Pitch -> 120 mm Forearm & Dual Sensor Head */}
                   <group ref={armElbowRef} position={[0.13, -0.038, 0]}>
                     <HotspotGroup
-                      id="ds3225_arm"
+                      id="arm_links_brackets"
                       selectedId={selectedId}
                       hoveredId={hoveredId}
                       onSelect={onSelect}
@@ -1003,9 +1362,30 @@ export const RoverModel: React.FC<RoverModelProps> = ({
                       >
                         <meshStandardMaterial
                           color="#22c55e"
-                          emissive={highlightEmissive("ds3225_arm")}
-                          emissiveIntensity={highlightIntensity("ds3225_arm")}
+                          emissive={highlightEmissive("arm_links_brackets")}
+                          emissiveIntensity={highlightIntensity("arm_links_brackets")}
                           {...shellProps}
+                        />
+                      </mesh>
+                    </HotspotGroup>
+
+                    {/* FPC CSI Ribbon Cable segment along Forearm to Pi Camera Module 3 */}
+                    <HotspotGroup
+                      id="fpc_ribbon_cable"
+                      selectedId={selectedId}
+                      hoveredId={hoveredId}
+                      onSelect={onSelect}
+                      onHover={onHover}
+                      position={[0.062, -0.012, 0.011]}
+                    >
+                      <mesh>
+                        <boxGeometry args={[0.118, 0.002, 0.015]} />
+                        <meshStandardMaterial
+                          color="#f59e0b"
+                          roughness={0.35}
+                          emissive={highlightEmissive("fpc_ribbon_cable", "#b45309")}
+                          emissiveIntensity={highlightIntensity("fpc_ribbon_cable", 0.25)}
+                          wireframe={wireframe}
                         />
                       </mesh>
                     </HotspotGroup>

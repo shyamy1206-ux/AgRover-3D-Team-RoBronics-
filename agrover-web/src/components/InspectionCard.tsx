@@ -34,6 +34,7 @@ export const InspectionCard: React.FC<InspectionCardProps> = ({
     }
     switch (componentId) {
       case "wheels_4wd":
+      case "hex_hubs":
         return {
           label: "Ground Pressure",
           value: `${telemetry.groundPressurePsi.toFixed(2)} PSI (< 2.5 PSI OK) | ${avgRpm.toFixed(0)} RPM`,
@@ -65,39 +66,48 @@ export const InspectionCard: React.FC<InspectionCardProps> = ({
           value: `${telemetry.frontDistM.toFixed(2)} m / ${telemetry.rearDistM.toFixed(2)} m`,
           ok: telemetry.frontDistM > 0.35 && telemetry.rearDistM > 0.35,
         };
-      case "nema17_tmc2209":
+      case "nema17_stepper":
+      case "tmc2209_driver":
       case "metering_wheel":
       case "optical_drop_sensor":
       case "seed_hopper":
+      case "furrow_opener":
         return {
           label: "Seeds Planted",
-          value: `${telemetry.seedsPlanted} dropped (45°/pocket)`,
-          ok: true,
+          value: `${telemetry.seedsPlanted} dropped (${telemetry.hopperRemainingSeeds} left)`,
+          ok: !telemetry.hopperJamAlert,
         };
       case "ds3225_arm":
+      case "arm_links_brackets":
       case "pca9685_driver":
         return {
           label: "Joints (Yaw / Sh / El)",
           value: `${armPose.yawDeg.toFixed(0)}° / ${armPose.shoulderDeg.toFixed(0)}° / ${armPose.elbowDeg.toFixed(0)}°`,
-          ok: true,
+          ok: !telemetry.armSelfCollision,
         };
       case "soil_probe":
+      case "max485_module":
         return {
-          label: telemetry.probeInserted ? "Probing Soil" : "Standby",
+          label: telemetry.probeInserted ? "Probing Soil" : "RS485 Modbus Standby",
           value: `${telemetry.soilMoisturePct.toFixed(1)}% VWC | ${telemetry.soilTempC.toFixed(1)} °C`,
           ok: true,
         };
       case "pi_cam_v3":
+      case "fpc_ribbon_cable":
         return {
           label: "Stream Active (PiP)",
           value: "12MP IMX708 @ 30 FPS (NGRDI Overlay ON)",
           ok: true,
         };
       case "lifepo4_battery":
-      case "power_rails":
+      case "lifepo4_charger":
+      case "fuse_block_30a":
+      case "buck_5v5a":
+      case "ubec_6v10a":
+      case "xt60_harness":
         return {
-          label: "Pack Voltage / SoC",
-          value: `${telemetry.batteryVolts.toFixed(2)} V | ${telemetry.batterySocPct.toFixed(0)}% SoC`,
+          label: "Pack / Bus Rails",
+          value: `${telemetry.batteryVolts.toFixed(2)} V | ${telemetry.currentDrawA.toFixed(1)} A | ${telemetry.batterySocPct.toFixed(0)}%`,
           ok: telemetry.batteryVolts > 11.8,
         };
       default:
@@ -113,7 +123,7 @@ export const InspectionCard: React.FC<InspectionCardProps> = ({
         <div>
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-cyan-300">
-              <Cpu className="h-3 w-3" /> {info.category}
+              <Cpu className="h-3 w-3" /> {info.subsystem}
             </span>
             <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
               Build Step {info.assemblyStep}
