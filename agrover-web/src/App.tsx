@@ -652,7 +652,7 @@ export function App() {
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 {graphicsQuality === "ultra"
-                  ? "Ultra (RTX)"
+                  ? "Ultra (Photoreal)"
                   : graphicsQuality === "high"
                     ? "High"
                     : "Medium"}
@@ -752,7 +752,7 @@ export function App() {
               </button>
             )}
             <Canvas
-              shadows
+              shadows="soft"
               dpr={
                 graphicsQuality === "ultra"
                   ? [1, 2]
@@ -764,21 +764,23 @@ export function App() {
                 antialias: true,
                 preserveDrawingBuffer: true,
                 toneMapping: THREE.ACESFilmicToneMapping,
-                toneMappingExposure: 1.05,
+                toneMappingExposure: 1.02,
               }}
-              camera={{ position: [0.88, 0.62, 0.88], fov: 45, near: 0.02, far: 50 }}
+              camera={{ position: [0.88, 0.62, 0.88], fov: 45, near: 0.02, far: 60 }}
               onPointerMissed={() => setSelectedId(null)}
             >
               <color
                 attach="background"
-                args={[farmMode ? "#d7cbb8" : cadMode ? "#061121" : "#090d16"]}
+                args={[farmMode ? "#cfc7b8" : cadMode ? "#061121" : "#090d16"]}
               />
-              <FarmAtmosphere
-                farmMode={farmMode}
-                quality={graphicsQuality}
-                dofTarget={dofTarget}
-                scanActive={uiTelemetry.scanActive}
-              />
+              <Suspense fallback={null}>
+                <FarmAtmosphere
+                  farmMode={farmMode}
+                  quality={graphicsQuality}
+                  dofTarget={dofTarget}
+                  scanActive={uiTelemetry.scanActive}
+                />
+              </Suspense>
 
               <OrbitControls
                 makeDefault

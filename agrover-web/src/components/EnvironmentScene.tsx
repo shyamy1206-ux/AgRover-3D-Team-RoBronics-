@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo } from "react";
 import { ThreeEvent } from "@react-three/fiber";
+import { Grid, Line, useGLTF, useTexture } from "@react-three/drei";
 import * as THREE from "three";
-import { Grid, Line } from "@react-three/drei";
 import { buildFarmCrops, getFarmRowZs, getRowObstacle } from "../data/farmPlot";
 import {
   CropPlant,
@@ -13,11 +13,9 @@ import {
   TireTrackStamp,
   Waypoint,
 } from "../types/agrover";
-import {
-  createSoilPbrMaps,
-  sampleFarmElevation,
-  TerrainSampleParams,
-} from "../utils/soilTextures";
+import { sampleFarmElevation, TerrainSampleParams } from "../utils/soilTextures";
+import { extractGltfAsset } from "../utils/gltfFoliage";
+import { FarmPerimeter } from "./FarmPerimeter";
 import { InstancedCrops } from "./InstancedCrops";
 import { InstancedGroundClutter, TireTracksLayer } from "./InstancedGroundClutter";
 
@@ -42,10 +40,10 @@ interface EnvironmentSceneProps {
 }
 
 function moistureColor(pct: number): string {
-  if (pct < 20) return "#ef4444"; // Dry stress
-  if (pct < 28) return "#f59e0b"; // Moderate low
-  if (pct < 38) return "#22c55e"; // Optimal moisture
-  return "#06b6d4"; // Saturated
+  if (pct < 20) return "#ef4444";
+  if (pct < 28) return "#f59e0b";
+  if (pct < 38) return "#22c55e";
+  return "#06b6d4";
 }
 
 export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
@@ -91,17 +89,115 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
     [env.rowCount, env.rowSpacingM]
   );
 
-  // Soil wetness sheen physics: dry matte loam -> irrigated soft -> glossy wet mud
+  // Real 2K Poly Haven CC0 Scanned Soil PBR Maps + Secondary Anti-Tiling Detail Map
+  const soilTextures = useTexture({
+    map: "./textures/soil/soil_diff_2k.jpg",
+    normalMap: "./textures/soil/soil_nor_gl_2k.jpg",
+    roughnessMap: "./textures/soil/soil_rough_2k.jpg",
+    displacementMap: "./textures/soil/soil_disp_2k.jpg",
+    detailMap: "./textures/soil/soil_detail_diff_2k.jpg",
+  });
+
+  useMemo(() => {
+    const primary = [
+      soilTextures.map,
+      soilTextures.normalMap,
+      soilTextures.roughnessMap,
+      soilTextures.displacementMap,
+    ];
+    for (const tex of primary) {
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(9, 9);
+      tex.anisotropy = 8;
+    }
+    soilTextures.map.colorSpace = THREE.SRGBColorSpace;
+
+    soilTextures.detailMap.wrapS = THREE.RepeatWrapping;
+    soilTextures.detailMap.wrapT = THREE.RepeatWrapping;
+    soilTextures.detailMap.anisotropy = 8;
+    soilTextures.detailMap.colorSpace = THREE.SRGBColorSpace;
+  }, [soilTextures]);
+
+  // Photoscanned rock model for obstacle intrusion
+  const rockGltf = useGLTF("./models/environment/field_rock.glb");
+  const obstacleRockAsset = useMemo(
+    () => extractGltfAsset(rockGltf.scene, "stone_01", { alphaCutout: false }),
+    [rockGltf.scene]
+  );
+
   const wetness01 = Math.max(0, Math.min(1, (env.soilMoisturePct - 18) / 47));
-  const soilRoughness = 0.96 - wetness01 * 0.68; // 0.96 dry -> 0.28 wet mud
+  const soilRoughness = 0.96 - wetness01 * 0.66;
   const soilMetalness = 0.02 + wetness01 * 0.14;
   const soilTint = useMemo(() => {
-    const dry = new THREE.Color("#ffffff");
-    const mud = new THREE.Color("#6b4c35");
+    const dry = new THREE.Color("#f3e8d8");
+    const mud = new THREE.Color("#5a402c");
     return "#" + dry.lerp(mud, wetness01 * 0.85).getHexString();
   }, [wetness01]);
 
-  // Build straight segments + smooth curved headland U-turns when previewing
+  // World-space anti-tiling secondary soil detail blend on MeshStandardMaterial (chains cleanly with CSM)
+  const terrainMaterial = useMemo(() => {
+    const mat = new THREE.MeshStandardMaterial({
+      color: soilTint,
+      map: soilTextures.map,
+      normalMap: soilTextures.normalMap,
+      normalScale: new THREE.Vector2(1.35, 1.35),
+      roughnessMap: soilTextures.roughnessMap,
+      roughness: soilRoughness,
+      metalness: soilMetalness,
+      displacementMap: soilTextures.displacementMap,
+      displacementScale: 0.015,
+      displacementBias: -0.0075,
+    });
+
+    mat.customProgramCacheKey = () => "agrover-soil-multiscale-v1";
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uSoilDetailMap = { value: soilTextures.detailMap };
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          "#include <common>",
+          `#include <common>
+           varying vec2 vSoilDetailUv;
+           varying vec2 vSoilMacroUv;`
+        )
+        .replace(
+          "#include <begin_vertex>",
+          `#include <begin_vertex>
+           vSoilDetailUv = transformed.xz * 0.41 + vec2(0.17, 0.43);
+           vSoilMacroUv = transformed.xz * 0.11;`
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          "#include <common>",
+          `#include <common>
+           uniform sampler2D uSoilDetailMap;
+           varying vec2 vSoilDetailUv;
+           varying vec2 vSoilMacroUv;`
+        )
+        .replace(
+          "#include <map_fragment>",
+          `#include <map_fragment>
+           vec4 soilDet = texture2D(uSoilDetailMap, vSoilDetailUv);
+           float detailMask = clamp(0.18 + 0.48 * (0.5 + 0.5 * sin(vSoilMacroUv.x * 4.3 + cos(vSoilMacroUv.y * 3.7))), 0.08, 0.72);
+           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * (0.65 + 0.7 * soilDet.rgb), detailMask);`
+        );
+    };
+    mat.needsUpdate = true;
+    return mat;
+  }, [soilTextures]);
+
+  useEffect(() => {
+    terrainMaterial.color.set(soilTint);
+    terrainMaterial.roughness = soilRoughness;
+    terrainMaterial.metalness = soilMetalness;
+  }, [terrainMaterial, soilTint, soilRoughness, soilMetalness]);
+
+  useEffect(() => {
+    return () => {
+      terrainMaterial.dispose();
+    };
+  }, [terrainMaterial]);
+
   const plannedPathPts = useMemo(() => {
     if (waypoints.length < 2) return [];
     const pts: [number, number, number][] = [];
@@ -153,8 +249,9 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
     []
   );
 
+  // High-subdivision 256x256 displaced terrain sculpted into agricultural rows & furrows
   const sculptedTerrainGeo = useMemo(() => {
-    const geo = new THREE.PlaneGeometry(24, 24, 150, 150);
+    const geo = new THREE.PlaneGeometry(24, 24, 256, 256);
     geo.rotateX(-Math.PI / 2);
     return geo;
   }, []);
@@ -170,27 +267,11 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
     sculptedTerrainGeo.computeVertexNormals();
   }, [sculptedTerrainGeo, terrainParams]);
 
-  const soilMaps = useMemo(
-    () => createSoilPbrMaps(quality === "ultra" ? 1024 : 512),
-    [quality]
-  );
-
-  const normalScaleVec = useMemo(() => new THREE.Vector2(1.2, 1.2), []);
-
   useEffect(() => {
     return () => {
       sculptedTerrainGeo.dispose();
     };
   }, [sculptedTerrainGeo]);
-
-  useEffect(() => {
-    return () => {
-      soilMaps.map.dispose();
-      soilMaps.normalMap.dispose();
-      soilMaps.bumpMap.dispose();
-      soilMaps.roughnessMap.dispose();
-    };
-  }, [soilMaps]);
 
   const handleTerrainClick = (e: ThreeEvent<MouseEvent>) => {
     if (!farmMode || !plannerEditMode) return;
@@ -207,6 +288,7 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
         <>
           <mesh
             geometry={sculptedTerrainGeo}
+            material={terrainMaterial}
             receiveShadow
             onClick={handleTerrainClick}
             onPointerOver={() => {
@@ -215,19 +297,7 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
             onPointerOut={() => {
               document.body.style.cursor = "auto";
             }}
-          >
-            <meshStandardMaterial
-              color={soilTint}
-              map={soilMaps.map}
-              normalMap={soilMaps.normalMap}
-              normalScale={normalScaleVec}
-              bumpMap={soilMaps.bumpMap}
-              bumpScale={0.028}
-              roughnessMap={soilMaps.roughnessMap}
-              roughness={soilRoughness}
-              metalness={soilMetalness}
-            />
-          </mesh>
+          />
 
           <TireTracksLayer tracks={tireTracks} terrainParams={terrainParams} />
           <InstancedGroundClutter
@@ -235,8 +305,9 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
             rowZs={rowZs}
             terrainParams={terrainParams}
           />
+          <FarmPerimeter quality={quality} terrainParams={terrainParams} />
 
-          {/* Soil Moisture Heatmap Overlay (from field crop zones + live probed spots) */}
+          {/* Soil Moisture Heatmap Overlay */}
           {showHeatmap && (
             <group>
               {farmCrops.map((c) => {
@@ -251,7 +322,7 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
                     <meshBasicMaterial
                       color={moistureColor(c.moisturePct)}
                       transparent
-                      opacity={0.34}
+                      opacity={0.3}
                       depthWrite={false}
                     />
                   </mesh>
@@ -271,7 +342,7 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
                   <meshBasicMaterial
                     color={moistureColor(spot.moisturePct)}
                     transparent
-                    opacity={0.7}
+                    opacity={0.68}
                     depthWrite={false}
                   />
                 </mesh>
@@ -279,7 +350,7 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
             </group>
           )}
 
-          {/* Dynamic dark low-roughness moist soil patches at probed spots */}
+          {/* Dynamic dark specular moist-soil spots at RS485 probe readings */}
           {moistureSpots.map((spot) => {
             const y = sampleFarmElevation(spot.x, spot.z, terrainParams) + 0.004;
             return (
@@ -289,13 +360,13 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
                 rotation={[-Math.PI / 2, 0, 0]}
                 receiveShadow
               >
-                <circleGeometry args={[0.14, 24]} />
+                <circleGeometry args={[0.15, 24]} />
                 <meshStandardMaterial
-                  color="#1b120b"
-                  roughness={0.42}
-                  metalness={0.06}
+                  color="#181009"
+                  roughness={0.28}
+                  metalness={0.12}
                   transparent
-                  opacity={0.78}
+                  opacity={0.82}
                   depthWrite={false}
                 />
               </mesh>
@@ -309,30 +380,27 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
                 rotation={[-Math.PI / 2, 0, 0]}
                 receiveShadow
               >
-                <circleGeometry args={[0.045, 14]} />
+                <circleGeometry args={[0.04, 14]} />
                 <meshStandardMaterial
                   color="#1e130b"
-                  roughness={0.48}
+                  roughness={0.44}
                   transparent
-                  opacity={0.65}
+                  opacity={0.68}
                   depthWrite={false}
                 />
               </mesh>
               <mesh
-                position={[s.x, sampleFarmElevation(s.x, s.z, terrainParams) + 0.011, s.z]}
+                position={[s.x, sampleFarmElevation(s.x, s.z, terrainParams) + 0.009, s.z]}
+                scale={[1.25, 0.72, 0.85]}
                 castShadow
               >
-                <sphereGeometry args={[0.011, 10, 10]} />
-                <meshStandardMaterial
-                  color="#f59e0b"
-                  emissive="#b45309"
-                  emissiveIntensity={0.2}
-                />
+                <sphereGeometry args={[0.009, 10, 10]} />
+                <meshStandardMaterial color="#d49b38" roughness={0.68} metalness={0.05} />
               </mesh>
             </group>
           ))}
 
-          {/* Ultrasonic Obstacle Intrusion Fault: Rock + Orange Irrigation Pipe */}
+          {/* Ultrasonic Obstacle Intrusion Fault: Photoscanned Field Rock + Corrugated Irrigation Pipe */}
           {faults.obstacleIntrusion && (
             <group
               position={[
@@ -341,22 +409,27 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
                 rowObstacle.z,
               ]}
             >
-              <mesh position={[0, 0.07, 0]} castShadow receiveShadow>
-                <dodecahedronGeometry args={[0.095, 1]} />
-                <meshStandardMaterial color="#64748b" roughness={0.88} metalness={0.08} />
-              </mesh>
               <mesh
-                position={[0.04, 0.04, 0]}
-                rotation={[Math.PI / 2, 0, 0.3]}
+                geometry={obstacleRockAsset.geometry}
+                material={obstacleRockAsset.material}
+                position={[-0.03, 0.015, -0.02]}
+                scale={[2.0, 2.2, 2.0]}
+                rotation={[0, 0.8, 0]}
+                castShadow
+                receiveShadow
+              />
+              <mesh
+                position={[0.05, 0.04, 0.02]}
+                rotation={[Math.PI / 2, 0, 0.35]}
                 castShadow
                 receiveShadow
               >
-                <cylinderGeometry args={[0.042, 0.042, 0.32, 16]} />
-                <meshStandardMaterial color="#f97316" roughness={0.45} metalness={0.1} />
+                <cylinderGeometry args={[0.038, 0.038, 0.34, 16]} />
+                <meshStandardMaterial color="#ea580c" roughness={0.48} metalness={0.08} />
               </mesh>
               <mesh position={[0, 0.01, 0]} rotation={[-Math.PI / 2, 0, 0]}>
                 <ringGeometry args={[0.17, 0.21, 28]} />
-                <meshBasicMaterial color="#ef4444" transparent opacity={0.8} />
+                <meshBasicMaterial color="#ef4444" transparent opacity={0.82} />
               </mesh>
             </group>
           )}
@@ -390,29 +463,25 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
             return (
               <group
                 key={wp.id}
-                position={[wp.x, sampleFarmElevation(wp.x, wp.z, terrainParams) + 0.025, wp.z]}
+                position={[wp.x, sampleFarmElevation(wp.x, wp.z, terrainParams) + 0.018, wp.z]}
                 onClick={(e) => {
                   if (!plannerEditMode) return;
                   e.stopPropagation();
                   onClickWaypoint(wp.id);
                 }}
               >
-                <mesh>
-                  <cylinderGeometry args={[0.038, 0.048, 0.024, 16]} />
-                  <meshStandardMaterial
+                <mesh rotation={[-Math.PI / 2, 0, 0]}>
+                  <ringGeometry args={[0.045, 0.068, 20]} />
+                  <meshBasicMaterial
                     color={color}
-                    emissive={color}
-                    emissiveIntensity={isCurrent ? 0.8 : 0.3}
+                    transparent
+                    opacity={isCurrent ? 0.95 : 0.6}
                   />
                 </mesh>
                 {wp.inspect && (
-                  <mesh position={[0, 0.12, 0]}>
-                    <octahedronGeometry args={[0.025, 0]} />
-                    <meshStandardMaterial
-                      color={color}
-                      emissive={color}
-                      emissiveIntensity={0.6}
-                    />
+                  <mesh position={[0, 0.09, 0]}>
+                    <cylinderGeometry args={[0.0025, 0.0025, 0.18, 6]} />
+                    <meshStandardMaterial color={color} emissive={color} emissiveIntensity={0.4} />
                   </mesh>
                 )}
               </group>
@@ -467,9 +536,9 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
               <mesh position={[0.45, 0.01, 0.0]} receiveShadow>
                 <boxGeometry args={[0.46, 0.02, 0.54]} />
                 <meshStandardMaterial
-                  map={soilMaps.map}
-                  bumpMap={soilMaps.bumpMap}
-                  bumpScale={0.02}
+                  map={soilTextures.map}
+                  normalMap={soilTextures.normalMap}
+                  roughnessMap={soilTextures.roughnessMap}
                   roughness={0.9}
                 />
               </mesh>
@@ -479,13 +548,14 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
                 benchPlants={benchPlants}
               />
               {plantedSeeds.map((s) => (
-                <mesh key={s.id} position={[s.x, s.y, s.z]} castShadow>
-                  <sphereGeometry args={[0.011, 10, 10]} />
-                  <meshStandardMaterial
-                    color="#f59e0b"
-                    emissive="#b45309"
-                    emissiveIntensity={0.2}
-                  />
+                <mesh
+                  key={s.id}
+                  position={[s.x, s.y, s.z]}
+                  scale={[1.2, 0.75, 0.85]}
+                  castShadow
+                >
+                  <sphereGeometry args={[0.009, 10, 10]} />
+                  <meshStandardMaterial color="#d49b38" roughness={0.65} />
                 </mesh>
               ))}
             </>
