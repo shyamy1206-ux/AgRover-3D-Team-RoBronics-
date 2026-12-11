@@ -1,0 +1,20 @@
+# Python & Virtual Environments
+.venv/
+__pycache__/
+*.py[cod]
+*.spec
+
+# PyInstaller local build artifacts
+build/
+dist/
+
+# Node / Vite / Electron build outputs
+agrover-web/node_modules/
+agrover-web/dist/
+agrover-web/release/
+*.tsbuildinfo
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,52 @@
+name: Build Windows Desktop App (.exe)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: agrover-web/package-lock.json
+
+      - name: Install dependencies
+        working-directory: agrover-web
+        run: npm ci
+
+      - name: Build web bundle and Windows .exe installers
+        working-directory: agrover-web
+        run: npm run build:win
+
+      - name: Upload Windows .exe artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: agrover-3d-windows-exe
+          path: |
+            agrover-web/release/*.exe
+            agrover-web/release/*.blockmap
+
+      - name: Publish GitHub Release with Windows .exe
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            agrover-web/release/AgRover-3D-Setup-*.exe
+            agrover-web/release/AgRover-3D-Portable-*.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

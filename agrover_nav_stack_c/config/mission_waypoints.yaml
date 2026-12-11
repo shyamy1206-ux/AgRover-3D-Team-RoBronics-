@@ -1,0 +1,16 @@
+# Crop row target waypoints in map frame (x [m], y [m], yaw [rad])
+mission_coordinator:
+  ros__parameters:
+    waypoints_x: [2.0, 4.0, 4.0, 2.0, 0.0]
+    waypoints_y: [0.0, 0.0, 0.9, 0.9, 0.9]
+    waypoints_yaw: [0.0, 0.0, 3.14159, 3.14159, 3.14159]
+    seed_drop_interval_m: 0.25
+    seed_wheel_pockets: 8
+    probe_settle_sec: 1.5
+    arm_move_duration_sec: 1.5
+    log_csv_path: "/tmp/agrover_mission_log.csv"
+    # [arm_yaw_joint, arm_shoulder_joint, arm_elbow_joint] in radians
+    arm_stow_pose: [0.0, -0.85, 1.45]
+    arm_hover_pose: [0.0, 0.35, 0.65]
+    arm_probe_pose: [0.0, 0.78, 0.82]
+    arm_camera_pose: [0.0, 0.25, 0.45]
