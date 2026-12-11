@@ -1,28 +1,32 @@
 import React, { useState } from "react";
 import {
   Activity,
+  AlertTriangle,
   BatteryCharging,
   Camera,
   ChevronDown,
   ChevronUp,
+  CloudRain,
   Cpu,
   Download,
   FileSpreadsheet,
-  Flame,
   MapPin,
   Radio,
   RefreshCw,
   ShieldAlert,
-  Sprout,
   Wifi,
 } from "lucide-react";
 import {
   CteSample,
+  EnvironmentConfig,
   FarmLogEntry,
+  FaultInjectionState,
+  HARDWARE_PROFILES,
+  HardwareProfileId,
   NavStackMode,
   RosbridgeStatus,
   RoverTelemetry,
-  StressFlags,
+  SoilPreset,
 } from "../types/agrover";
 import {
   downloadViewportSnapshot,
@@ -30,15 +34,16 @@ import {
   exportTelemetryJson,
 } from "../utils/exportTelemetry";
 
-type DeckTab = "stack" | "power" | "seeder_plan" | "twin_demos";
+type DeckTab = "stack" | "env" | "faults" | "power" | "twin_demos";
 
 interface EngineeringPanelsProps {
   telemetry: RoverTelemetry;
   navStack: NavStackMode;
-  stress: StressFlags;
+  hardwareProfile: HardwareProfileId;
+  env: EnvironmentConfig;
+  faults: FaultInjectionState;
   cteHistory: CteSample[];
   farmLogs: FarmLogEntry[];
-  rowSpacingM: number;
   plannerEditMode: boolean;
   showHeadlandPreview: boolean;
   showHeatmap: boolean;
@@ -48,8 +53,11 @@ interface EngineeringPanelsProps {
   rosbridgeStatus: RosbridgeStatus;
   rosbridgeDetail: string;
   onChangeNavStack: (mode: NavStackMode) => void;
-  onToggleStress: (key: keyof StressFlags) => void;
-  onRowSpacingChange: (spacingM: number) => void;
+  onChangeHardwareProfile: (id: HardwareProfileId) => void;
+  onSelectSoilPreset: (preset: SoilPreset) => void;
+  onUpdateEnv: (patch: Partial<EnvironmentConfig>) => void;
+  onToggleFault: (key: keyof FaultInjectionState) => void;
+  onClearFaults: () => void;
   onTogglePlannerEdit: () => void;
   onToggleHeadlandPreview: () => void;
   onResetWaypoints: () => void;
@@ -59,16 +67,55 @@ interface EngineeringPanelsProps {
   onOpenGallery: () => void;
   onRosbridgeUrlChange: (url: string) => void;
   onToggleRosbridge: () => void;
-  onRunDemoPreset: (preset: "nominal" | "stress" | "canopy") => void;
+  onRunDemoPreset: (preset: "nominal" | "stress" | "drift_a" | "canopy") => void;
 }
+
+const STACK_COLOR: Record<NavStackMode, string> = {
+  STACK_A: "#fb923c",
+  STACK_B: "#fbbf24",
+  STACK_C: "#34d399",
+};
+
+const FAULT_ITEMS: Array<{
+  key: keyof FaultInjectionState;
+  title: string;
+  subtitle: string;
+}> = [
+  {
+    key: "motorEmiSpike",
+    title: "Motor EMI / Mag Spike",
+    subtitle: "Magnetometer heading distortion on high current",
+  },
+  {
+    key: "leftWheelClog",
+    title: "Left Wheel Mud Clog (+30% Slip)",
+    subtitle: "Asymmetrical encoder / traction loss",
+  },
+  {
+    key: "gnssDropout",
+    title: "GNSS Multipath / Canopy Dropout",
+    subtitle: "Drops u-blox NEO-M8N fix to test holdover",
+  },
+  {
+    key: "hopperJamFault",
+    title: "Seed Hopper Jam / Optical Miss",
+    subtitle: "TMC2209 StallGuard alert & auto retry pulse",
+  },
+  {
+    key: "obstacleIntrusion",
+    title: "Ultrasonic Obstacle Intrusion",
+    subtitle: "Rock/pipe in Row 1 (JSN-SR04T MPC bypass)",
+  },
+];
 
 export const EngineeringPanels: React.FC<EngineeringPanelsProps> = ({
   telemetry,
   navStack,
-  stress,
+  hardwareProfile,
+  env,
+  faults,
   cteHistory,
   farmLogs,
-  rowSpacingM,
   plannerEditMode,
   showHeadlandPreview,
   showHeatmap,
@@ -78,8 +125,11 @@ export const EngineeringPanels: React.FC<EngineeringPanelsProps> = ({
   rosbridgeStatus,
   rosbridgeDetail,
   onChangeNavStack,
-  onToggleStress,
-  onRowSpacingChange,
+  onChangeHardwareProfile,
+  onSelectSoilPreset,
+  onUpdateEnv,
+  onToggleFault,
+  onClearFaults,
   onTogglePlannerEdit,
   onToggleHeadlandPreview,
   onResetWaypoints,
@@ -94,23 +144,22 @@ export const EngineeringPanels: React.FC<EngineeringPanelsProps> = ({
   const [open, setOpen] = useState(true);
   const [tab, setTab] = useState<DeckTab>("stack");
 
-  // Build SVG polyline for real-time Cross-Track Error plot (max Y = 0.25 m)
-  const svgW = 290;
-  const svgH = 62;
-  const maxCte = 0.24;
-  const thresholdY = svgH - (0.08 / maxCte) * svgH;
-  const pts = cteHistory
-    .slice(-60)
-    .map((sample, idx, arr) => {
-      const x = arr.length <= 1 ? 0 : (idx / (arr.length - 1)) * svgW;
-      const y = svgH - Math.min(1, sample.cteM / maxCte) * (svgH - 6) - 3;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(" ");
-
+  const activeFaultCount = Object.values(faults).filter(Boolean).length;
   const hopperFillPct = Math.round(
     (telemetry.hopperRemainingSeeds / Math.max(1, telemetry.hopperCapacitySeeds)) * 100
   );
+
+  // Build SVG segments colored per active stack so hot-swaps show clearly
+  const svgW = 320;
+  const svgH = 64;
+  const maxCte = 0.36;
+  const thresholdY = svgH - (0.08 / maxCte) * (svgH - 6) - 3;
+  const recentCte = cteHistory.slice(-70);
+  const ctePts = recentCte.map((s, idx, arr) => ({
+    x: arr.length <= 1 ? 0 : (idx / (arr.length - 1)) * svgW,
+    y: svgH - Math.min(1, s.cteM / maxCte) * (svgH - 6) - 3,
+    stack: s.stack,
+  }));
 
   return (
     <div className="border-t border-slate-800 bg-slate-900/95 text-slate-100">
@@ -118,13 +167,19 @@ export const EngineeringPanels: React.FC<EngineeringPanelsProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
           {[
-            { id: "stack" as const, label: "Stack C vs B & Stress", icon: Activity },
-            { id: "power" as const, label: "Power & <2.5 PSI", icon: BatteryCharging },
-            { id: "seeder_plan" as const, label: "Hopper & Row Planner", icon: Sprout },
+            { id: "stack" as const, label: "Autonomy Benchmark (A/B/C)", icon: Activity },
+            { id: "env" as const, label: "Environment & Soil Physics", icon: CloudRain },
+            {
+              id: "faults" as const,
+              label: activeFaultCount > 0 ? `Fault Injection (${activeFaultCount})` : "Fault Injection",
+              icon: AlertTriangle,
+            },
+            { id: "power" as const, label: "Power, Seeder & <2.5 PSI", icon: BatteryCharging },
             { id: "twin_demos" as const, label: "Live Twin, Reach & Demos", icon: Cpu },
           ].map((item) => {
             const Icon = item.icon;
             const active = tab === item.id && open;
+            const faultHighlight = item.id === "faults" && activeFaultCount > 0 && !active;
             return (
               <button
                 key={item.id}
@@ -135,7 +190,9 @@ export const EngineeringPanels: React.FC<EngineeringPanelsProps> = ({
                 className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
                   active
                     ? "border-cyan-400 bg-cyan-500/20 text-cyan-200"
-                    : "border-slate-800 bg-slate-950/70 text-slate-400 hover:text-slate-200"
+                    : faultHighlight
+                      ? "border-red-500/60 bg-red-500/15 text-red-200"
+                      : "border-slate-800 bg-slate-950/70 text-slate-400 hover:text-slate-200"
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -149,11 +206,11 @@ export const EngineeringPanels: React.FC<EngineeringPanelsProps> = ({
           {telemetry.armSelfCollision && (
             <span className="flex items-center gap-1 rounded bg-red-600/30 px-2 py-0.5 font-bold text-red-300 ring-1 ring-red-500">
               <ShieldAlert className="h-3.5 w-3.5" />
-              ARM SELF-COLLISION
+              ARM COLLISION
             </span>
           )}
-          <span className="hidden font-mono text-slate-400 sm:inline">
-            {navStack === "STACK_C" ? "UKF+MPC" : "ES-EKF+PP"} • CTE{" "}
+          <span className="hidden font-mono text-slate-400 lg:inline">
+            {navStack.replace("_", " ")} • Slip {env.slipPct}% • Slope {env.sideSlopeDeg}° • CTE{" "}
             <strong
               className={
                 telemetry.crossTrackErrorM < 0.08 ? "text-emerald-400" : "text-red-400"
@@ -161,7 +218,7 @@ export const EngineeringPanels: React.FC<EngineeringPanelsProps> = ({
             >
               {telemetry.crossTrackErrorM.toFixed(3)}m
             </strong>{" "}
-            • {telemetry.powerWatts.toFixed(1)}W • {telemetry.groundPressurePsi.toFixed(2)} PSI
+            • {telemetry.groundPressurePsi.toFixed(2)} PSI
           </span>
           <button
             onClick={() => setOpen((v) => !v)}
@@ -176,239 +233,292 @@ export const EngineeringPanels: React.FC<EngineeringPanelsProps> = ({
       {/* Expandable Content Deck */}
       {open && (
         <div className="border-t border-slate-800/80 bg-slate-950/70 px-3 py-2.5">
+          {/* 1. Autonomy Stack A vs B vs C & Benchmark */}
           {tab === "stack" && (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              {/* Hot-Swap Stack C vs Stack B */}
-              <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-2.5">
-                <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Navigation Stack Hot-Swap
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+              <div className="grid grid-cols-3 gap-2 lg:col-span-7">
+                {[
+                  {
+                    id: "STACK_A" as const,
+                    title: "Stack A",
+                    sub: "ESP32 Dead-Reckoning",
+                    note: "Raw encoders + P steer; rapid heading drift on wet/sloped beds",
+                    cls: "border-orange-400 bg-orange-500/20 text-orange-100",
+                  },
+                  {
+                    id: "STACK_B" as const,
+                    title: "Stack B",
+                    sub: "ES-EKF + Pure Pursuit",
+                    note: "Encoders + IMU + GNSS; degrades under high slip, EMI & obstacles",
+                    cls: "border-amber-400 bg-amber-500/20 text-amber-100",
+                  },
+                  {
+                    id: "STACK_C" as const,
+                    title: "Stack C",
+                    sub: "UKF + LTV-MPC",
+                    note: "Slip/slope compensation, EMI rejection & <0.08m obstacle bypass",
+                    cls: "border-emerald-400 bg-emerald-500/20 text-emerald-100",
+                  },
+                ].map((s) => (
                   <button
-                    onClick={() => onChangeNavStack("STACK_C")}
-                    className={`rounded-lg border px-2 py-1.5 text-left text-xs transition ${
-                      navStack === "STACK_C"
-                        ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
-                        : "border-slate-700 bg-slate-950 text-slate-400"
+                    key={s.id}
+                    onClick={() => onChangeNavStack(s.id)}
+                    className={`flex flex-col justify-between rounded-lg border p-2 text-left transition ${
+                      navStack === s.id
+                        ? s.cls
+                        : "border-slate-800 bg-slate-900/80 text-slate-400 hover:border-slate-700"
                     }`}
                   >
-                    <div className="font-bold">Stack C (Active)</div>
-                    <div className="text-[10px] opacity-80">UKF + MPPI (&lt;0.08m)</div>
+                    <div>
+                      <div className="text-xs font-extrabold">{s.title}</div>
+                      <div className="text-[10px] font-semibold opacity-90">{s.sub}</div>
+                    </div>
+                    <div className="mt-1 text-[9px] leading-tight opacity-80">{s.note}</div>
                   </button>
-                  <button
-                    onClick={() => onChangeNavStack("STACK_B")}
-                    className={`rounded-lg border px-2 py-1.5 text-left text-xs transition ${
-                      navStack === "STACK_B"
-                        ? "border-amber-400 bg-amber-500/20 text-amber-200"
-                        : "border-slate-700 bg-slate-950 text-slate-400"
-                    }`}
-                  >
-                    <div className="font-bold">Stack B</div>
-                    <div className="text-[10px] opacity-80">ES-EKF + Pure Pursuit</div>
-                  </button>
-                </div>
+                ))}
               </div>
 
-              {/* Field Stress Injection Buttons */}
-              <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-2.5">
-                <div className="mb-1.5 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  <Flame className="h-3 w-3 text-amber-400" />
-                  Field Stress Injectors
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {[
-                    { key: "wetMudSlip" as const, label: "Wet Mud (35% Slip)" },
-                    { key: "sideSlope12Deg" as const, label: "12° Side-Slope" },
-                    { key: "magInterference" as const, label: "Mag Interference" },
-                  ].map((s) => {
-                    const active = stress[s.key];
-                    return (
-                      <button
-                        key={s.key}
-                        onClick={() => onToggleStress(s.key)}
-                        className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
-                          active
-                            ? "border-red-400 bg-red-500/20 text-red-200"
-                            : "border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-600"
-                        }`}
-                      >
-                        {s.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Real-Time Cross-Track Error Plot */}
-              <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-2">
+              <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-2 lg:col-span-5">
                 <div className="mb-1 flex items-center justify-between text-[10px]">
                   <span className="font-bold uppercase tracking-wider text-slate-400">
-                    Real-Time Cross-Track Error
+                    CTE Benchmark Scoreboard (&lt;0.08m)
                   </span>
                   <span className="font-mono font-bold text-cyan-300">
-                    {telemetry.crossTrackErrorM.toFixed(3)} m (Target &lt; 0.08m)
+                    Now {telemetry.crossTrackErrorM.toFixed(3)} m
                   </span>
                 </div>
-                <svg
-                  viewBox={`0 0 ${svgW} ${svgH}`}
-                  className="h-14 w-full rounded bg-slate-950/90"
-                >
-                  {/* 0.08 m Target Threshold Line */}
-                  <line
-                    x1={0}
-                    y1={thresholdY}
-                    x2={svgW}
-                    y2={thresholdY}
-                    stroke="#ef4444"
-                    strokeDasharray="4 3"
-                    strokeWidth={1}
-                  />
-                  {pts && (
-                    <polyline
-                      fill="none"
-                      stroke={navStack === "STACK_C" ? "#34d399" : "#fbbf24"}
-                      strokeWidth={2}
-                      points={pts}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <svg
+                    viewBox={`0 0 ${svgW} ${svgH}`}
+                    className="h-16 w-full rounded bg-slate-950/90"
+                  >
+                    <line
+                      x1={0}
+                      y1={thresholdY}
+                      x2={svgW}
+                      y2={thresholdY}
+                      stroke="#ef4444"
+                      strokeDasharray="4 3"
+                      strokeWidth={1}
                     />
-                  )}
-                </svg>
+                    {ctePts.map((pt, i) => {
+                      if (i === 0) return null;
+                      const prev = ctePts[i - 1];
+                      return (
+                        <line
+                          key={i}
+                          x1={prev.x}
+                          y1={prev.y}
+                          x2={pt.x}
+                          y2={pt.y}
+                          stroke={STACK_COLOR[pt.stack]}
+                          strokeWidth={2}
+                        />
+                      );
+                    })}
+                  </svg>
+                  <table className="w-full rounded bg-slate-950/90 text-left font-mono text-[9px]">
+                    <thead className="text-slate-500">
+                      <tr>
+                        <th className="px-1.5 py-0.5">Stack</th>
+                        <th className="px-1.5 py-0.5">Avg</th>
+                        <th className="px-1.5 py-0.5">Peak</th>
+                        <th className="px-1.5 py-0.5">&lt;8cm</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {(["STACK_A", "STACK_B", "STACK_C"] as const).map((sid) => {
+                        const rows = cteHistory.filter((c) => c.stack === sid);
+                        const avg =
+                          rows.length > 0
+                            ? rows.reduce((a, b) => a + b.cteM, 0) / rows.length
+                            : null;
+                        const peak =
+                          rows.length > 0 ? Math.max(...rows.map((r) => r.cteM)) : null;
+                        const pass =
+                          rows.length > 0
+                            ? Math.round(
+                                (rows.filter((r) => r.cteM < 0.08).length / rows.length) * 100
+                              )
+                            : null;
+                        return (
+                          <tr
+                            key={sid}
+                            className={navStack === sid ? "bg-slate-800/60 font-bold" : ""}
+                          >
+                            <td className="px-1.5 py-0.5" style={{ color: STACK_COLOR[sid] }}>
+                              {sid.replace("STACK_", "")}
+                            </td>
+                            <td className="px-1.5 py-0.5 text-slate-200">
+                              {avg !== null ? `${avg.toFixed(3)}` : "—"}
+                            </td>
+                            <td className="px-1.5 py-0.5 text-slate-300">
+                              {peak !== null ? `${peak.toFixed(3)}` : "—"}
+                            </td>
+                            <td className="px-1.5 py-0.5 text-emerald-300">
+                              {pass !== null ? `${pass}%` : "—"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}
 
-          {tab === "power" && (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <div className="flex items-center justify-between gap-4 rounded-lg border border-slate-800 bg-slate-900/80 p-2.5">
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    12.8V 20Ah LiFePO4 (256 Wh)
-                  </div>
-                  <div className="mt-1 font-mono text-sm font-bold text-emerald-400">
-                    {telemetry.batteryVolts.toFixed(2)}V • {telemetry.currentDrawA.toFixed(1)}A (
-                    {telemetry.powerWatts.toFixed(1)}W)
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    Est. Runtime:{" "}
-                    <strong className="text-cyan-300">
-                      {telemetry.remainingRuntimeHrs.toFixed(1)} hrs
-                    </strong>{" "}
-                    ({telemetry.batterySocPct.toFixed(0)}% SoC)
-                  </div>
+          {/* 2. Environmental Conditions & Terrain Physics */}
+          {tab === "env" && (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              {/* Soil & Moisture Presets + Sliders */}
+              <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-2.5">
+                <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Soil &amp; Moisture Physics
                 </div>
-                <div className="text-right font-mono text-xs">
-                  <div className="text-slate-400">Terrain Roll</div>
-                  <div className="font-bold text-amber-300">
-                    {telemetry.rollDeg.toFixed(1)}°
+                <div className="grid grid-cols-3 gap-1">
+                  {[
+                    { id: "DRY_LOAM" as const, label: "Dry Loam", sub: "~5% slip" },
+                    { id: "IRRIGATED_SOFT" as const, label: "Irrigated", sub: "~18% slip" },
+                    { id: "WET_MUD" as const, label: "Wet Mud", sub: "~38% slip" },
+                  ].map((p) => (
+                    <button
+                      key={p.id}
+                      onClick={() => onSelectSoilPreset(p.id)}
+                      className={`rounded border px-1.5 py-1 text-center transition ${
+                        env.soilPreset === p.id
+                          ? "border-cyan-400 bg-cyan-500/20 text-cyan-200"
+                          : "border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-600"
+                      }`}
+                    >
+                      <div className="text-[10px] font-bold">{p.label}</div>
+                      <div className="text-[9px] opacity-80">{p.sub}</div>
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-2 space-y-1 text-[10px]">
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Soil Moisture / Sheen</span>
+                    <span className="font-mono text-cyan-300">{env.soilMoisturePct}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={18}
+                    max={65}
+                    value={env.soilMoisturePct}
+                    onChange={(e) => onUpdateEnv({ soilMoisturePct: Number(e.target.value) })}
+                    className="h-1.5 w-full cursor-pointer accent-cyan-400"
+                  />
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Wheel Slip / Sinkage</span>
+                    <span className="font-mono text-amber-300">
+                      {env.slipPct}% ({(telemetry.wheelSinkageM * 1000).toFixed(1)}mm)
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={5}
+                    max={45}
+                    value={env.slipPct}
+                    onChange={(e) => onUpdateEnv({ slipPct: Number(e.target.value) })}
+                    className="h-1.5 w-full cursor-pointer accent-amber-400"
+                  />
+                </div>
+              </div>
+
+              {/* Field Slope & Furrow Roughness */}
+              <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-2.5">
+                <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Field Slope &amp; Furrow Roughness
+                </div>
+                <div className="space-y-2 text-[10px]">
+                  <div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Side-Slope Angle (0°–15°)</span>
+                      <span className="font-mono font-bold text-amber-300">
+                        {env.sideSlopeDeg.toFixed(1)}°
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={15}
+                      step={0.5}
+                      value={env.sideSlopeDeg}
+                      onChange={(e) => onUpdateEnv({ sideSlopeDeg: Number(e.target.value) })}
+                      className="mt-1 h-1.5 w-full cursor-pointer accent-amber-400"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Furrow Roughness &amp; Clods</span>
+                      <span className="font-mono font-bold text-emerald-300">
+                        {Math.round(env.furrowRoughness * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={env.furrowRoughness}
+                      onChange={(e) => onUpdateEnv({ furrowRoughness: Number(e.target.value) })}
+                      className="mt-1 h-1.5 w-full cursor-pointer accent-emerald-400"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between rounded bg-slate-950 px-2 py-1 font-mono text-[10px] text-slate-300">
+                    <span>Roll: {telemetry.rollDeg.toFixed(1)}°</span>
+                    <span>Pitch: {telemetry.pitchDeg.toFixed(1)}°</span>
+                    <span className="text-emerald-300">
+                      Max {telemetry.groundPressurePsi.toFixed(2)} PSI
+                    </span>
                   </div>
                 </div>
               </div>
 
+              {/* Crop Row & Headland Layout */}
               <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-2.5">
                 <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  <span>Per-Wheel Ground Pressure (&lt; 2.5 PSI Target)</span>
-                  <span className="font-mono text-emerald-300">
-                    Peak: {Math.max(...telemetry.wheelPsi).toFixed(2)} PSI
+                  <span>Crop Row &amp; Headland Layout</span>
+                  <span className="font-mono text-cyan-300">
+                    {env.rowCount} rows @ {env.rowSpacingM.toFixed(2)}m
                   </span>
                 </div>
-                <div className="grid grid-cols-4 gap-2">
-                  {["FL", "FR", "RL", "RR"].map((lbl, idx) => {
-                    const psi = telemetry.wheelPsi[idx];
-                    const ok = psi < 2.5;
-                    return (
-                      <div key={lbl} className="rounded bg-slate-950 p-1.5 text-center">
-                        <div className="text-[10px] text-slate-400">{lbl}</div>
-                        <div
-                          className={`font-mono text-xs font-bold ${
-                            ok ? "text-emerald-300" : "text-red-400"
-                          }`}
-                        >
-                          {psi.toFixed(2)}
-                        </div>
-                        <div className="mt-1 h-1 w-full overflow-hidden rounded bg-slate-800">
-                          <div
-                            className={`h-full ${ok ? "bg-emerald-400" : "bg-red-500"}`}
-                            style={{ width: `${Math.min(100, (psi / 3.0) * 100)}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {tab === "seeder_plan" && (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {/* Seed Planting Accuracy & Hopper Level */}
-              <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Seed Planting Accuracy &amp; Hopper Fill
-                  </span>
-                  <button
-                    onClick={onRefillHopper}
-                    className="flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-slate-700"
-                  >
-                    <RefreshCw className="h-3 w-3" /> Refill
-                  </button>
-                </div>
-                <div className="mt-1.5 grid grid-cols-4 gap-2 text-center font-mono text-[11px]">
-                  <div className="rounded bg-slate-950 p-1">
-                    <div className="text-[9px] text-slate-500">Accuracy</div>
-                    <div className="font-bold text-emerald-400">
-                      {telemetry.plantingAccuracyPct.toFixed(1)}%
-                    </div>
-                  </div>
-                  <div className="rounded bg-slate-950 p-1">
-                    <div className="text-[9px] text-slate-500">Avg Spacing</div>
-                    <div className="font-bold text-cyan-300">
-                      {(telemetry.meanSeedSpacingM * 100).toFixed(1)} cm
-                    </div>
-                  </div>
-                  <div className="rounded bg-slate-950 p-1">
-                    <div className="text-[9px] text-slate-500">Missed / Extra</div>
-                    <div className="font-bold text-amber-300">
-                      {telemetry.missedDrops} / {telemetry.extraDrops}
-                    </div>
-                  </div>
-                  <div className="rounded bg-slate-950 p-1">
-                    <div className="text-[9px] text-slate-500">Hopper</div>
-                    <div className="font-bold text-white">{hopperFillPct}%</div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Waypoint & Row Planner + Headland Turn Preview */}
-              <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Row Planner &amp; Headland Turns
-                  </span>
-                  <span className="font-mono text-[10px] text-cyan-300">
-                    Spacing: {rowSpacingM.toFixed(2)} m
-                  </span>
-                </div>
-                <div className="mt-1.5 flex items-center gap-2">
+                <div className="flex items-center gap-2 text-[10px]">
+                  <span className="text-slate-400">Rows:</span>
+                  {([2, 3] as const).map((cnt) => (
+                    <button
+                      key={cnt}
+                      onClick={() => onUpdateEnv({ rowCount: cnt })}
+                      className={`rounded border px-2 py-0.5 font-bold ${
+                        env.rowCount === cnt
+                          ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                          : "border-slate-700 bg-slate-950 text-slate-400"
+                      }`}
+                    >
+                      {cnt} Rows
+                    </button>
+                  ))}
                   <input
                     type="range"
                     min={0.75}
                     max={1.4}
                     step={0.05}
-                    value={rowSpacingM}
-                    onChange={(e) => onRowSpacingChange(Number(e.target.value))}
+                    value={env.rowSpacingM}
+                    onChange={(e) => onUpdateEnv({ rowSpacingM: Number(e.target.value) })}
                     className="h-1.5 flex-1 cursor-pointer accent-cyan-400"
                   />
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
                   <button
-                    onClick={onTogglePlannerEdit}
-                    className={`flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-bold ${
-                      plannerEditMode
-                        ? "border-amber-400 bg-amber-500/20 text-amber-200"
-                        : "border-slate-700 bg-slate-800 text-slate-300"
+                    onClick={() => onUpdateEnv({ autoHeadlandUturn: !env.autoHeadlandUturn })}
+                    className={`rounded border px-2 py-1 text-[10px] font-bold ${
+                      env.autoHeadlandUturn
+                        ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                        : "border-slate-700 bg-slate-800 text-slate-400"
                     }`}
                   >
-                    <MapPin className="h-3 w-3" />
-                    {plannerEditMode ? "Click Field to Add" : "Edit Waypoints"}
+                    Auto U-Turn: {env.autoHeadlandUturn ? "ON" : "OFF"}
                   </button>
                   <button
                     onClick={onToggleHeadlandPreview}
@@ -418,7 +528,18 @@ export const EngineeringPanels: React.FC<EngineeringPanelsProps> = ({
                         : "border-slate-700 bg-slate-800 text-slate-400"
                     }`}
                   >
-                    Headlands
+                    Path Arcs
+                  </button>
+                  <button
+                    onClick={onTogglePlannerEdit}
+                    className={`flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-bold ${
+                      plannerEditMode
+                        ? "border-amber-400 bg-amber-500/20 text-amber-200"
+                        : "border-slate-700 bg-slate-800 text-slate-300"
+                    }`}
+                  >
+                    <MapPin className="h-3 w-3" />
+                    {plannerEditMode ? "Clicking Field" : "Edit WPs"}
                   </button>
                   <button
                     onClick={onResetWaypoints}
@@ -431,9 +552,181 @@ export const EngineeringPanels: React.FC<EngineeringPanelsProps> = ({
             </div>
           )}
 
+          {/* 3. Live Fault-Injection Panel */}
+          {tab === "faults" && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                <span className="font-bold uppercase tracking-wider text-slate-400">
+                  Hardware Anomaly &amp; Digital Twin Fault Stress Testing
+                </span>
+                <div className="flex items-center gap-2 font-mono">
+                  <span className="text-slate-400">
+                    JSN-SR04T: <strong className="text-cyan-300">{telemetry.frontDistM.toFixed(2)}m</strong>
+                  </span>
+                  <span className="text-slate-400">
+                    TMC Retries: <strong className="text-amber-300">{telemetry.hopperRetryCount}</strong>
+                  </span>
+                  <button
+                    onClick={onClearFaults}
+                    className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-slate-700"
+                  >
+                    Clear All Faults
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                {FAULT_ITEMS.map((item) => {
+                  const active = faults[item.key];
+                  return (
+                    <button
+                      key={item.key}
+                      onClick={() => onToggleFault(item.key)}
+                      className={`flex flex-col justify-between rounded-lg border p-2 text-left transition ${
+                        active
+                          ? "border-red-400 bg-red-500/20 text-red-100 ring-1 ring-red-400/50"
+                          : "border-slate-800 bg-slate-900/80 text-slate-300 hover:border-slate-700"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[11px] font-bold leading-tight">{item.title}</span>
+                        <span
+                          className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-extrabold ${
+                            active ? "bg-red-600 text-white" : "bg-slate-800 text-slate-400"
+                          }`}
+                        >
+                          {active ? "INJECTED" : "OFF"}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[9px] leading-tight text-slate-400">
+                        {item.subtitle}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* 4. Power, Hardware Profile, Seeder & < 2.5 PSI */}
+          {tab === "power" && (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-2.5">
+                <div className="mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <span>Hardware Build Profile</span>
+                  <span className="font-mono text-emerald-300">
+                    ₹{HARDWARE_PROFILES[hardwareProfile].costInr.toLocaleString("en-IN")}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(Object.keys(HARDWARE_PROFILES) as HardwareProfileId[]).map((pid) => {
+                    const prof = HARDWARE_PROFILES[pid];
+                    return (
+                      <button
+                        key={pid}
+                        onClick={() => onChangeHardwareProfile(pid)}
+                        className={`rounded border px-1.5 py-1 text-left transition ${
+                          hardwareProfile === pid
+                            ? "border-cyan-400 bg-cyan-500/20 text-cyan-100"
+                            : "border-slate-700 bg-slate-950 text-slate-400 hover:border-slate-600"
+                        }`}
+                        title={prof.summary}
+                      >
+                        <div className="truncate text-[9px] font-bold">{prof.name}</div>
+                        <div className="font-mono text-[8px] opacity-80">
+                          {prof.batteryWh}Wh • {prof.basePsi} PSI
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="mt-1.5 flex items-center justify-between font-mono text-[11px] font-bold text-emerald-400">
+                  <span>
+                    {telemetry.batteryVolts.toFixed(2)}V • {telemetry.currentDrawA.toFixed(1)}A (
+                    {telemetry.powerWatts.toFixed(1)}W)
+                  </span>
+                  <span className="text-cyan-300">
+                    {telemetry.remainingRuntimeHrs.toFixed(1)}h ({telemetry.batterySocPct.toFixed(0)}%)
+                  </span>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-2.5">
+                <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <span>Per-Wheel Footprint (&lt; 2.5 PSI)</span>
+                  <span className="font-mono text-emerald-300">
+                    Peak: {Math.max(...telemetry.wheelPsi).toFixed(2)} PSI
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {["FL", "FR", "RL", "RR"].map((lbl, idx) => {
+                    const psi = telemetry.wheelPsi[idx];
+                    const ok = psi < 2.5;
+                    return (
+                      <div key={lbl} className="rounded bg-slate-950 p-1.5 text-center">
+                        <div className="text-[9px] text-slate-400">{lbl}</div>
+                        <div
+                          className={`font-mono text-xs font-bold ${
+                            ok ? "text-emerald-300" : "text-red-400"
+                          }`}
+                        >
+                          {psi.toFixed(2)}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Seeder &amp; StallGuard Status
+                  </span>
+                  <button
+                    onClick={onRefillHopper}
+                    className="flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-slate-700"
+                  >
+                    <RefreshCw className="h-3 w-3" /> Refill
+                  </button>
+                </div>
+                <div className="mt-1.5 grid grid-cols-4 gap-1.5 text-center font-mono text-[10px]">
+                  <div className="rounded bg-slate-950 p-1">
+                    <div className="text-[9px] text-slate-500">Accuracy</div>
+                    <div className="font-bold text-emerald-400">
+                      {telemetry.plantingAccuracyPct.toFixed(1)}%
+                    </div>
+                  </div>
+                  <div className="rounded bg-slate-950 p-1">
+                    <div className="text-[9px] text-slate-500">Spacing</div>
+                    <div className="font-bold text-cyan-300">
+                      {(telemetry.meanSeedSpacingM * 100).toFixed(0)}cm
+                    </div>
+                  </div>
+                  <div className="rounded bg-slate-950 p-1">
+                    <div className="text-[9px] text-slate-500">Last Status</div>
+                    <div
+                      className={`truncate font-bold ${
+                        telemetry.lastDropStatus === "JAM_RETRY"
+                          ? "text-amber-300"
+                          : "text-emerald-300"
+                      }`}
+                    >
+                      {telemetry.lastDropStatus}
+                    </div>
+                  </div>
+                  <div className="rounded bg-slate-950 p-1">
+                    <div className="text-[9px] text-slate-500">Hopper</div>
+                    <div className="font-bold text-white">{hopperFillPct}%</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 5. Live Twin, Reach & Demos */}
           {tab === "twin_demos" && (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              {/* rosbridge Live Twin & 3D Overlays */}
               <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-2.5">
                 <div className="mb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   <span className="flex items-center gap-1">
@@ -474,10 +767,9 @@ export const EngineeringPanels: React.FC<EngineeringPanelsProps> = ({
                 <div className="mt-1 truncate text-[9px] text-slate-400">{rosbridgeDetail}</div>
               </div>
 
-              {/* 3D Overlays & Guided Demo Presets */}
               <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-2.5">
                 <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Overlays &amp; Guided eYIC Demo Presets
+                  Overlays &amp; Guided AgRoverSim Benchmarks
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   <button
@@ -506,7 +798,7 @@ export const EngineeringPanels: React.FC<EngineeringPanelsProps> = ({
                     className="rounded border border-emerald-500/50 bg-emerald-500/15 px-2 py-1 text-[10px] font-bold text-emerald-200"
                   >
                     <Camera className="mr-1 inline h-3 w-3" />
-                    Scan Gallery ({scanGalleryCount})
+                    Gallery ({scanGalleryCount})
                   </button>
                 </div>
                 <div className="mt-1.5 flex flex-wrap gap-1">
@@ -514,24 +806,29 @@ export const EngineeringPanels: React.FC<EngineeringPanelsProps> = ({
                     onClick={() => onRunDemoPreset("nominal")}
                     className="rounded bg-emerald-600/80 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-500"
                   >
-                    Preset: Nominal Row
+                    Stack C Nominal
                   </button>
                   <button
                     onClick={() => onRunDemoPreset("stress")}
                     className="rounded bg-amber-600/80 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-amber-500"
                   >
-                    Preset: Mud+Slope Stress
+                    Monsoon + Faults
+                  </button>
+                  <button
+                    onClick={() => onRunDemoPreset("drift_a")}
+                    className="rounded bg-orange-600/80 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-orange-500"
+                  >
+                    Stack A Drift
                   </button>
                   <button
                     onClick={() => onRunDemoPreset("canopy")}
                     className="rounded bg-cyan-600/80 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-cyan-500"
                   >
-                    Preset: Canopy Scan
+                    Canopy Scan
                   </button>
                 </div>
               </div>
 
-              {/* Telemetry & Snapshot Exports */}
               <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-2.5">
                 <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   Telemetry &amp; Viewport Exports

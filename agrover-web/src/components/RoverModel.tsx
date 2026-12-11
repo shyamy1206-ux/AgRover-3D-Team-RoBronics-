@@ -190,8 +190,13 @@ export const RoverModel: React.FC<RoverModelProps> = ({
   useFrame((_, delta) => {
     const t = telemetryRef.current;
     if (roverRootRef.current) {
-      roverRootRef.current.position.set(t.x, 0, t.z);
-      roverRootRef.current.rotation.set(0, t.yaw, (t.rollDeg * Math.PI) / 180);
+      roverRootRef.current.position.set(t.x, t.elevationY - t.wheelSinkageM, t.z);
+      roverRootRef.current.rotation.order = "YXZ";
+      roverRootRef.current.rotation.set(
+        (t.rollDeg * Math.PI) / 180,
+        t.yaw,
+        (t.pitchDeg * Math.PI) / 180
+      );
     }
 
     // Rotate 4 wheels
@@ -212,14 +217,15 @@ export const RoverModel: React.FC<RoverModelProps> = ({
       fanRef.current.rotation.z += delta * 14.0;
     }
 
-    // Optical seed-drop beam flash
+    // Optical seed-drop beam flash & StallGuard jam indicator
     if (opticalMatRef.current) {
       const flashing = performance.now() < t.opticalFlashUntil;
-      opticalMatRef.current.color.set(flashing ? "#22c55e" : "#ef4444");
-      opticalMatRef.current.emissive.set(flashing ? "#4ade80" : "#991b1b");
-      opticalMatRef.current.emissiveIntensity = flashing ? 2.4 : 0.6;
+      const jam = t.hopperJamAlert;
+      opticalMatRef.current.color.set(jam ? "#f59e0b" : flashing ? "#22c55e" : "#ef4444");
+      opticalMatRef.current.emissive.set(jam ? "#f59e0b" : flashing ? "#4ade80" : "#991b1b");
+      opticalMatRef.current.emissiveIntensity = jam ? 2.8 : flashing ? 2.4 : 0.6;
       if (opticalBeamRef.current) {
-        opticalBeamRef.current.scale.set(1, flashing ? 1.8 : 1, flashing ? 1.8 : 1);
+        opticalBeamRef.current.scale.set(1, flashing || jam ? 1.8 : 1, flashing || jam ? 1.8 : 1);
       }
     }
 
@@ -229,10 +235,13 @@ export const RoverModel: React.FC<RoverModelProps> = ({
       probeGlowRef.current.emissiveIntensity = t.probeInserted ? 1.2 : 0.0;
     }
 
-    // Ultrasonic cone feedback
+    // Ultrasonic cone feedback (turns red on close obstacle < 0.55m, amber < 0.85m)
     if (frontConeMatRef.current) {
-      frontConeMatRef.current.color.set(t.frontDistM < 0.8 ? "#f59e0b" : "#22d3ee");
-      frontConeMatRef.current.opacity = t.frontDistM < 0.8 ? 0.28 : 0.14;
+      const col =
+        t.frontDistM < 0.55 ? "#ef4444" : t.frontDistM < 0.85 ? "#f59e0b" : "#22d3ee";
+      frontConeMatRef.current.color.set(col);
+      frontConeMatRef.current.opacity =
+        t.frontDistM < 0.55 ? 0.36 : t.frontDistM < 0.85 ? 0.24 : 0.14;
     }
     if (rearConeMatRef.current) {
       rearConeMatRef.current.color.set(t.rearDistM < 0.8 ? "#f59e0b" : "#22d3ee");

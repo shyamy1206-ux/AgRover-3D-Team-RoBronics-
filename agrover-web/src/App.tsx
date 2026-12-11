@@ -25,8 +25,11 @@ import {
   CteSample,
   DetectedBox,
   DriveCommand,
+  EnvironmentConfig,
   FarmLogEntry,
+  FaultInjectionState,
   GraphicsQuality,
+  HardwareProfileId,
   MoistureSpot,
   NavStackMode,
   PlantedSeed,
@@ -34,7 +37,7 @@ import {
   RosbridgeStatus,
   RoverTelemetry,
   ScanSnapshot,
-  StressFlags,
+  SoilPreset,
   TireTrackStamp,
   Waypoint,
   WiringOverlayState,
@@ -54,17 +57,47 @@ import { CadBlueprintSidebar } from "./components/CadBlueprintSidebar";
 import { CadBlueprintOverlays } from "./components/CadBlueprintOverlays";
 import { ArmReachEnvelope } from "./components/ArmReachEnvelope";
 import { EngineeringPanels } from "./components/EngineeringPanels";
+import { StackSelectorHud } from "./components/StackSelectorHud";
 import { CropScanGalleryModal } from "./components/CropScanGalleryModal";
 import { InspectionCard } from "./components/InspectionCard";
 import { FarmTelemetryLog } from "./components/FarmTelemetryLog";
 import { BomDrawer } from "./components/BomDrawer";
 import { RosbridgeTwinClient } from "./utils/rosbridgeClient";
 
+const INITIAL_ENV: EnvironmentConfig = {
+  soilPreset: "DRY_LOAM",
+  soilMoisturePct: 24,
+  slipPct: 5,
+  sideSlopeDeg: 0,
+  furrowRoughness: 0.35,
+  rowSpacingM: 1.05,
+  rowCount: 3,
+  autoHeadlandUturn: true,
+};
+
+const INITIAL_FAULTS: FaultInjectionState = {
+  motorEmiSpike: false,
+  leftWheelClog: false,
+  gnssDropout: false,
+  hopperJamFault: false,
+  obstacleIntrusion: false,
+};
+
 const INITIAL_TELEMETRY: RoverTelemetry = {
   x: 0,
   z: 0,
+  elevationY: 0,
   yaw: 0,
   rollDeg: 0,
+  pitchDeg: 0,
+  wheelSinkageM: 0,
+  headingDriftDeg: 0,
+  gnssFixValid: true,
+  magRejected: false,
+  obstacleAvoidanceActive: false,
+  obstacleHaltActive: false,
+  hopperJamAlert: false,
+  hopperRetryCount: 0,
   wheelRpm: [0, 0, 0, 0],
   wheelPsi: [1.84, 1.84, 1.84, 1.84],
   groundPressurePsi: 1.84,
@@ -125,14 +158,11 @@ export function App() {
     rs485: true,
   });
 
-  // Stack C vs B, Stress, Planner, Heatmap, Reachability, Live Twin
+  // Stack A / B / C, Environment & Soil Physics, Fault Injection, Planner, Live Twin
   const [navStack, setNavStack] = useState<NavStackMode>("STACK_C");
-  const [stress, setStress] = useState<StressFlags>({
-    wetMudSlip: false,
-    sideSlope12Deg: false,
-    magInterference: false,
-  });
-  const [rowSpacingM, setRowSpacingM] = useState(1.05);
+  const [hardwareProfile, setHardwareProfile] = useState<HardwareProfileId>("EYIC_STD");
+  const [env, setEnv] = useState<EnvironmentConfig>({ ...INITIAL_ENV });
+  const [faults, setFaults] = useState<FaultInjectionState>({ ...INITIAL_FAULTS });
   const [waypoints, setWaypoints] = useState<Waypoint[]>(FARM_WAYPOINTS);
   const [plannerEditMode, setPlannerEditMode] = useState(false);
   const [showHeadlandPreview, setShowHeadlandPreview] = useState(true);
@@ -400,9 +430,26 @@ export function App() {
     }
   }, []);
 
-  const handleRowSpacingChange = (spacing: number) => {
-    setRowSpacingM(spacing);
-    setWaypoints(buildRowPlanWaypoints(spacing));
+  const handleSelectSoilPreset = (preset: SoilPreset) => {
+    setEnv((prev) => {
+      if (preset === "DRY_LOAM") {
+        return { ...prev, soilPreset: preset, soilMoisturePct: 24, slipPct: 5 };
+      }
+      if (preset === "IRRIGATED_SOFT") {
+        return { ...prev, soilPreset: preset, soilMoisturePct: 40, slipPct: 18 };
+      }
+      return { ...prev, soilPreset: preset, soilMoisturePct: 58, slipPct: 38 };
+    });
+  };
+
+  const handleUpdateEnv = (patch: Partial<EnvironmentConfig>) => {
+    setEnv((prev) => {
+      const next = { ...prev, ...patch };
+      if (patch.rowSpacingM !== undefined || patch.rowCount !== undefined) {
+        setWaypoints(buildRowPlanWaypoints(next.rowSpacingM, next.rowCount));
+      }
+      return next;
+    });
   };
 
   const handleAddWaypoint = (x: number, z: number) => {
@@ -427,19 +474,51 @@ export function App() {
     setWaypoints((prev) => prev.filter((w) => w.id !== id));
   };
 
-  const handleRunDemoPreset = (preset: "nominal" | "stress" | "canopy") => {
+  const handleRunDemoPreset = (preset: "nominal" | "stress" | "drift_a" | "canopy") => {
     if (preset === "nominal") {
       setNavStack("STACK_C");
-      setStress({ wetMudSlip: false, sideSlope12Deg: false, magInterference: false });
+      setEnv({ ...INITIAL_ENV });
+      setFaults({ ...INITIAL_FAULTS });
+      setWaypoints(buildRowPlanWaypoints(INITIAL_ENV.rowSpacingM, INITIAL_ENV.rowCount));
       setShowHeatmap(true);
       switchMode("farm");
     } else if (preset === "stress") {
-      setNavStack("STACK_B");
-      setStress({ wetMudSlip: true, sideSlope12Deg: true, magInterference: true });
+      setNavStack("STACK_C");
+      setEnv({
+        ...INITIAL_ENV,
+        soilPreset: "WET_MUD",
+        soilMoisturePct: 58,
+        slipPct: 38,
+        sideSlopeDeg: 12,
+        furrowRoughness: 0.75,
+      });
+      setFaults({
+        motorEmiSpike: true,
+        leftWheelClog: true,
+        gnssDropout: true,
+        hopperJamFault: true,
+        obstacleIntrusion: true,
+      });
+      setWaypoints(buildRowPlanWaypoints(INITIAL_ENV.rowSpacingM, INITIAL_ENV.rowCount));
+      setShowHeatmap(true);
+      switchMode("farm");
+    } else if (preset === "drift_a") {
+      setNavStack("STACK_A");
+      setEnv({
+        ...INITIAL_ENV,
+        soilPreset: "IRRIGATED_SOFT",
+        soilMoisturePct: 40,
+        slipPct: 22,
+        sideSlopeDeg: 8,
+        furrowRoughness: 0.55,
+      });
+      setFaults({ ...INITIAL_FAULTS, leftWheelClog: true });
+      setWaypoints(buildRowPlanWaypoints(INITIAL_ENV.rowSpacingM, INITIAL_ENV.rowCount));
       setShowHeatmap(true);
       switchMode("farm");
     } else {
-      setStress({ wetMudSlip: false, sideSlope12Deg: false, magInterference: false });
+      setEnv({ ...INITIAL_ENV });
+      setFaults({ ...INITIAL_FAULTS });
       switchMode("manual");
       setTimeout(() => {
         setScanSnapshots([]);
@@ -714,6 +793,8 @@ export function App() {
                   farmMode={farmMode}
                   cadMode={cadMode}
                   quality={graphicsQuality}
+                  env={env}
+                  faults={faults}
                   waypoints={waypoints}
                   showHeadlandPreview={showHeadlandPreview}
                   showHeatmap={showHeatmap}
@@ -764,7 +845,9 @@ export function App() {
                 estopped={estopped}
                 liveTwinConnected={rosbridgeStatus === "connected"}
                 navStack={navStack}
-                stress={stress}
+                hardwareProfile={hardwareProfile}
+                env={env}
+                faults={faults}
                 waypoints={waypoints}
                 driveCmd={driveCmd}
                 continuousSeed={continuousSeed}
@@ -819,11 +902,23 @@ export function App() {
               </div>
             )}
 
+            {/* Top-Right Farm Simulation Hot-Swappable Brain HUD */}
+            {farmMode && !cinemaMode && (
+              <div className="pointer-events-none absolute top-3 right-3 z-10 flex max-w-[calc(100%-22rem)] justify-end">
+                <StackSelectorHud
+                  navStack={navStack}
+                  telemetry={uiTelemetry}
+                  onChangeNavStack={setNavStack}
+                />
+              </div>
+            )}
+
             {/* Bottom-Left Farm Telemetry Log */}
             {!cadMode && !cinemaMode && (
               <div className="pointer-events-none absolute bottom-3 left-3">
                 <FarmTelemetryLog
                   farmMode={farmMode}
+                  navStack={navStack}
                   telemetry={uiTelemetry}
                   logs={farmLogs}
                 />
@@ -893,10 +988,11 @@ export function App() {
             <EngineeringPanels
               telemetry={uiTelemetry}
               navStack={navStack}
-              stress={stress}
+              hardwareProfile={hardwareProfile}
+              env={env}
+              faults={faults}
               cteHistory={cteHistory}
               farmLogs={farmLogs}
-              rowSpacingM={rowSpacingM}
               plannerEditMode={plannerEditMode}
               showHeadlandPreview={showHeadlandPreview}
               showHeatmap={showHeatmap}
@@ -906,15 +1002,20 @@ export function App() {
               rosbridgeStatus={rosbridgeStatus}
               rosbridgeDetail={rosbridgeDetail}
               onChangeNavStack={setNavStack}
-              onToggleStress={(key) =>
-                setStress((prev) => ({ ...prev, [key]: !prev[key] }))
+              onChangeHardwareProfile={setHardwareProfile}
+              onSelectSoilPreset={handleSelectSoilPreset}
+              onUpdateEnv={handleUpdateEnv}
+              onToggleFault={(key) =>
+                setFaults((prev) => ({ ...prev, [key]: !prev[key] }))
               }
-              onRowSpacingChange={handleRowSpacingChange}
+              onClearFaults={() => setFaults({ ...INITIAL_FAULTS })}
               onTogglePlannerEdit={() => setPlannerEditMode((v) => !v)}
               onToggleHeadlandPreview={() => setShowHeadlandPreview((v) => !v)}
               onResetWaypoints={() => {
-                setRowSpacingM(1.05);
-                setWaypoints(FARM_WAYPOINTS);
+                setEnv({ ...INITIAL_ENV });
+                setWaypoints(
+                  buildRowPlanWaypoints(INITIAL_ENV.rowSpacingM, INITIAL_ENV.rowCount)
+                );
               }}
               onRefillHopper={() => {
                 telemetryRef.current.hopperRemainingSeeds =

@@ -1,15 +1,23 @@
 import React from "react";
 import { ClipboardList, Navigation } from "lucide-react";
-import { FarmLogEntry, RoverTelemetry } from "../types/agrover";
+import { FarmLogEntry, NavStackMode, RoverTelemetry } from "../types/agrover";
 
 interface FarmTelemetryLogProps {
   farmMode: boolean;
+  navStack: NavStackMode;
   telemetry: RoverTelemetry;
   logs: FarmLogEntry[];
 }
 
+const STACK_TITLES: Record<NavStackMode, string> = {
+  STACK_A: "Stack A (ESP32 Dead-Reckoning)",
+  STACK_B: "Stack B (ES-EKF + Pure Pursuit)",
+  STACK_C: "Stack C (UKF + LTV-MPC)",
+};
+
 export const FarmTelemetryLog: React.FC<FarmTelemetryLogProps> = ({
   farmMode,
+  navStack,
   telemetry,
   logs,
 }) => {
@@ -20,7 +28,7 @@ export const FarmTelemetryLog: React.FC<FarmTelemetryLogProps> = ({
       <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2">
         <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
           <ClipboardList className="h-4 w-4" />
-          Stack C (UKF + MPPI) Farm Telemetry &amp; Crop Health Log
+          {STACK_TITLES[navStack]} Farm Telemetry &amp; Crop Log
         </div>
         <div className="flex items-center gap-2 font-mono text-[10px] text-cyan-300">
           <Navigation className="h-3 w-3" />
@@ -31,7 +39,7 @@ export const FarmTelemetryLog: React.FC<FarmTelemetryLogProps> = ({
       <div className="max-h-40 overflow-y-auto px-2 py-1.5">
         {logs.length === 0 ? (
           <div className="py-3 text-center text-xs text-slate-400">
-            Navigating crop row 1 under MPPI control... waiting for first probe waypoint.
+            Running {STACK_TITLES[navStack]}... waiting for first probe waypoint.
           </div>
         ) : (
           <table className="w-full text-left font-mono text-[11px]">

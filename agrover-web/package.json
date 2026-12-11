@@ -1,7 +1,7 @@
 {
   "name": "agrover-web",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "AgRover 3D Digital Twin, CAD Blueprint & Farm Simulation — Team RoBronics (eYIC 2026-27)",
   "author": "Team RoBronics",
   "main": "electron/main.cjs",

@@ -2,16 +2,22 @@ import React, { useEffect, useMemo } from "react";
 import { ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
 import { Grid, Line } from "@react-three/drei";
-import { FARM_CROPS, FARM_ROW_ZS } from "../data/farmPlot";
+import { buildFarmCrops, getFarmRowZs, getRowObstacle } from "../data/farmPlot";
 import {
   CropPlant,
+  EnvironmentConfig,
+  FaultInjectionState,
   GraphicsQuality,
   MoistureSpot,
   PlantedSeed,
   TireTrackStamp,
   Waypoint,
 } from "../types/agrover";
-import { createSoilPbrMaps, sampleFarmElevation } from "../utils/soilTextures";
+import {
+  createSoilPbrMaps,
+  sampleFarmElevation,
+  TerrainSampleParams,
+} from "../utils/soilTextures";
 import { InstancedCrops } from "./InstancedCrops";
 import { InstancedGroundClutter, TireTracksLayer } from "./InstancedGroundClutter";
 
@@ -19,6 +25,8 @@ interface EnvironmentSceneProps {
   farmMode: boolean;
   cadMode: boolean;
   quality: GraphicsQuality;
+  env: EnvironmentConfig;
+  faults: FaultInjectionState;
   waypoints: Waypoint[];
   showHeadlandPreview: boolean;
   showHeatmap: boolean;
@@ -44,6 +52,8 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
   farmMode,
   cadMode,
   quality,
+  env,
+  faults,
   waypoints,
   showHeadlandPreview,
   showHeatmap,
@@ -57,32 +67,65 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
   onAddWaypoint,
   onClickWaypoint,
 }) => {
+  const rowZs = useMemo(
+    () => getFarmRowZs(env.rowCount, env.rowSpacingM),
+    [env.rowCount, env.rowSpacingM]
+  );
+
+  const terrainParams = useMemo<TerrainSampleParams>(
+    () => ({
+      rowZs,
+      sideSlopeDeg: env.sideSlopeDeg,
+      furrowRoughness: env.furrowRoughness,
+    }),
+    [rowZs, env.sideSlopeDeg, env.furrowRoughness]
+  );
+
+  const farmCrops = useMemo(
+    () => buildFarmCrops(env.rowCount, env.rowSpacingM, env.soilMoisturePct - 14),
+    [env.rowCount, env.rowSpacingM, env.soilMoisturePct]
+  );
+
+  const rowObstacle = useMemo(
+    () => getRowObstacle(env.rowCount, env.rowSpacingM),
+    [env.rowCount, env.rowSpacingM]
+  );
+
+  // Soil wetness sheen physics: dry matte loam -> irrigated soft -> glossy wet mud
+  const wetness01 = Math.max(0, Math.min(1, (env.soilMoisturePct - 18) / 47));
+  const soilRoughness = 0.96 - wetness01 * 0.68; // 0.96 dry -> 0.28 wet mud
+  const soilMetalness = 0.02 + wetness01 * 0.14;
+  const soilTint = useMemo(() => {
+    const dry = new THREE.Color("#ffffff");
+    const mud = new THREE.Color("#6b4c35");
+    return "#" + dry.lerp(mud, wetness01 * 0.85).getHexString();
+  }, [wetness01]);
+
   // Build straight segments + smooth curved headland U-turns when previewing
   const plannedPathPts = useMemo(() => {
     if (waypoints.length < 2) return [];
     const pts: [number, number, number][] = [];
     for (let i = 0; i < waypoints.length; i++) {
       const curr = waypoints[i];
-      if (i > 0 && showHeadlandPreview) {
+      if (i > 0 && (showHeadlandPreview || env.autoHeadlandUturn)) {
         const prev = waypoints[i - 1];
         const isHeadland = Math.abs(curr.z - prev.z) > 0.3 && Math.abs(curr.x - prev.x) < 0.4;
         if (isHeadland) {
-          const midZ = (prev.z + curr.z) / 2;
           const bulgeDir = curr.x >= 0 ? 1 : -1;
           const r = Math.abs(curr.z - prev.z) / 2;
-          for (let s = 1; s < 10; s++) {
-            const ang = (s / 10) * Math.PI;
+          for (let s = 1; s < 12; s++) {
+            const ang = (s / 12) * Math.PI;
             const px = curr.x + bulgeDir * Math.sin(ang) * Math.min(0.45, r * 0.7);
             const pz = prev.z + ((curr.z - prev.z) * (1 - Math.cos(ang))) / 2;
-            pts.push([px, 0.045, pz]);
+            const py = sampleFarmElevation(px, pz, terrainParams) + 0.045;
+            pts.push([px, py, pz]);
           }
-          void midZ;
         }
       }
-      pts.push([curr.x, 0.045, curr.z]);
+      pts.push([curr.x, sampleFarmElevation(curr.x, curr.z, terrainParams) + 0.045, curr.z]);
     }
     return pts;
-  }, [waypoints, showHeadlandPreview]);
+  }, [waypoints, showHeadlandPreview, env.autoHeadlandUturn, terrainParams]);
 
   const benchPlants = useMemo<CropPlant[]>(
     () => [
@@ -113,15 +156,19 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
   const sculptedTerrainGeo = useMemo(() => {
     const geo = new THREE.PlaneGeometry(24, 24, 150, 150);
     geo.rotateX(-Math.PI / 2);
-    const pos = geo.attributes.position;
+    return geo;
+  }, []);
+
+  useEffect(() => {
+    const pos = sculptedTerrainGeo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const z = pos.getZ(i);
-      pos.setY(i, sampleFarmElevation(x, z));
+      pos.setY(i, sampleFarmElevation(x, z, terrainParams));
     }
-    geo.computeVertexNormals();
-    return geo;
-  }, []);
+    pos.needsUpdate = true;
+    sculptedTerrainGeo.computeVertexNormals();
+  }, [sculptedTerrainGeo, terrainParams]);
 
   const soilMaps = useMemo(
     () => createSoilPbrMaps(quality === "ultra" ? 1024 : 512),
@@ -170,25 +217,30 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
             }}
           >
             <meshStandardMaterial
+              color={soilTint}
               map={soilMaps.map}
               normalMap={soilMaps.normalMap}
               normalScale={normalScaleVec}
               bumpMap={soilMaps.bumpMap}
               bumpScale={0.028}
               roughnessMap={soilMaps.roughnessMap}
-              roughness={0.94}
-              metalness={0.02}
+              roughness={soilRoughness}
+              metalness={soilMetalness}
             />
           </mesh>
 
-          <TireTracksLayer tracks={tireTracks} />
-          <InstancedGroundClutter quality={quality} rowZs={FARM_ROW_ZS} />
+          <TireTracksLayer tracks={tireTracks} terrainParams={terrainParams} />
+          <InstancedGroundClutter
+            quality={quality}
+            rowZs={rowZs}
+            terrainParams={terrainParams}
+          />
 
           {/* Soil Moisture Heatmap Overlay (from field crop zones + live probed spots) */}
           {showHeatmap && (
             <group>
-              {FARM_CROPS.map((c) => {
-                const y = sampleFarmElevation(c.x, c.z) + 0.008;
+              {farmCrops.map((c) => {
+                const y = sampleFarmElevation(c.x, c.z, terrainParams) + 0.008;
                 return (
                   <mesh
                     key={`hm_${c.id}`}
@@ -208,7 +260,11 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
               {moistureSpots.map((spot) => (
                 <mesh
                   key={`hm_probe_${spot.id}`}
-                  position={[spot.x, sampleFarmElevation(spot.x, spot.z) + 0.01, spot.z]}
+                  position={[
+                    spot.x,
+                    sampleFarmElevation(spot.x, spot.z, terrainParams) + 0.01,
+                    spot.z,
+                  ]}
                   rotation={[-Math.PI / 2, 0, 0]}
                 >
                   <ringGeometry args={[0.14, 0.24, 24]} />
@@ -225,7 +281,7 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
 
           {/* Dynamic dark low-roughness moist soil patches at probed spots */}
           {moistureSpots.map((spot) => {
-            const y = sampleFarmElevation(spot.x, spot.z) + 0.004;
+            const y = sampleFarmElevation(spot.x, spot.z, terrainParams) + 0.004;
             return (
               <mesh
                 key={spot.id}
@@ -249,7 +305,7 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
           {plantedSeeds.map((s) => (
             <group key={s.id}>
               <mesh
-                position={[s.x, sampleFarmElevation(s.x, s.z) + 0.003, s.z]}
+                position={[s.x, sampleFarmElevation(s.x, s.z, terrainParams) + 0.003, s.z]}
                 rotation={[-Math.PI / 2, 0, 0]}
                 receiveShadow
               >
@@ -263,7 +319,7 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
                 />
               </mesh>
               <mesh
-                position={[s.x, sampleFarmElevation(s.x, s.z) + 0.011, s.z]}
+                position={[s.x, sampleFarmElevation(s.x, s.z, terrainParams) + 0.011, s.z]}
                 castShadow
               >
                 <sphereGeometry args={[0.011, 10, 10]} />
@@ -276,7 +332,41 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
             </group>
           ))}
 
-          <InstancedCrops farmMode={true} benchPlants={benchPlants} />
+          {/* Ultrasonic Obstacle Intrusion Fault: Rock + Orange Irrigation Pipe */}
+          {faults.obstacleIntrusion && (
+            <group
+              position={[
+                rowObstacle.x,
+                sampleFarmElevation(rowObstacle.x, rowObstacle.z, terrainParams),
+                rowObstacle.z,
+              ]}
+            >
+              <mesh position={[0, 0.07, 0]} castShadow receiveShadow>
+                <dodecahedronGeometry args={[0.095, 1]} />
+                <meshStandardMaterial color="#64748b" roughness={0.88} metalness={0.08} />
+              </mesh>
+              <mesh
+                position={[0.04, 0.04, 0]}
+                rotation={[Math.PI / 2, 0, 0.3]}
+                castShadow
+                receiveShadow
+              >
+                <cylinderGeometry args={[0.042, 0.042, 0.32, 16]} />
+                <meshStandardMaterial color="#f97316" roughness={0.45} metalness={0.1} />
+              </mesh>
+              <mesh position={[0, 0.01, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                <ringGeometry args={[0.17, 0.21, 28]} />
+                <meshBasicMaterial color="#ef4444" transparent opacity={0.8} />
+              </mesh>
+            </group>
+          )}
+
+          <InstancedCrops
+            farmMode={true}
+            farmCrops={farmCrops}
+            benchPlants={benchPlants}
+            terrainParams={terrainParams}
+          />
 
           {plannedPathPts.length >= 2 && (
             <Line
@@ -300,7 +390,7 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
             return (
               <group
                 key={wp.id}
-                position={[wp.x, 0.025, wp.z]}
+                position={[wp.x, sampleFarmElevation(wp.x, wp.z, terrainParams) + 0.025, wp.z]}
                 onClick={(e) => {
                   if (!plannerEditMode) return;
                   e.stopPropagation();
@@ -383,7 +473,11 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
                   roughness={0.9}
                 />
               </mesh>
-              <InstancedCrops farmMode={false} benchPlants={benchPlants} />
+              <InstancedCrops
+                farmMode={false}
+                farmCrops={farmCrops}
+                benchPlants={benchPlants}
+              />
               {plantedSeeds.map((s) => (
                 <mesh key={s.id} position={[s.x, s.y, s.z]} castShadow>
                   <sphereGeometry args={[0.011, 10, 10]} />

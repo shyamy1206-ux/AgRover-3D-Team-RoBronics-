@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { FARM_CROPS } from "../data/farmPlot";
 import { CropPlant } from "../types/agrover";
-import { sampleFarmElevation } from "../utils/soilTextures";
+import { sampleFarmElevation, TerrainSampleParams } from "../utils/soilTextures";
 
 interface InstancedCropsProps {
   farmMode: boolean;
+  farmCrops: CropPlant[];
   benchPlants: CropPlant[];
+  terrainParams?: TerrainSampleParams;
 }
 
 function createCurvedLeafGeometry(): THREE.BufferGeometry {
@@ -126,11 +127,13 @@ function attachSimplexWindShader(
 
 export const InstancedCrops: React.FC<InstancedCropsProps> = ({
   farmMode,
+  farmCrops,
   benchPlants,
+  terrainParams,
 }) => {
   const plants = useMemo(
-    () => (farmMode ? buildExtendedFieldPlants(FARM_CROPS) : benchPlants),
-    [farmMode, benchPlants]
+    () => (farmMode ? buildExtendedFieldPlants(farmCrops) : benchPlants),
+    [farmMode, farmCrops, benchPlants]
   );
 
   const timeUniform = useMemo(() => ({ value: 0 }), []);
@@ -205,7 +208,7 @@ export const InstancedCrops: React.FC<InstancedCropsProps> = ({
     let markIdx = 0;
 
     plants.forEach((p, idx) => {
-      const groundY = farmMode ? sampleFarmElevation(p.x, p.z) : 0.02;
+      const groundY = farmMode ? sampleFarmElevation(p.x, p.z, terrainParams) : 0.02;
       const sc = p.scale;
 
       dummy.position.set(p.x, groundY, p.z);
@@ -286,7 +289,7 @@ export const InstancedCrops: React.FC<InstancedCropsProps> = ({
       markers.instanceMatrix.needsUpdate = true;
       if (markers.instanceColor) markers.instanceColor.needsUpdate = true;
     }
-  }, [plants, farmMode, stressedCount]);
+  }, [plants, farmMode, stressedCount, terrainParams]);
 
   useFrame((_, delta) => {
     timeUniform.value += Math.min(delta, 0.05);

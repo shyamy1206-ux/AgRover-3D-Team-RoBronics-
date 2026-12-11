@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { GraphicsQuality, TireTrackStamp } from "../types/agrover";
-import { sampleFarmElevation } from "../utils/soilTextures";
+import { sampleFarmElevation, TerrainSampleParams } from "../utils/soilTextures";
 
 interface InstancedGroundClutterProps {
   quality: GraphicsQuality;
   rowZs: number[];
+  terrainParams?: TerrainSampleParams;
 }
 
 function pseudoRand(seed: number): number {
@@ -20,6 +21,7 @@ function pseudoRand(seed: number): number {
 export const InstancedGroundClutter: React.FC<InstancedGroundClutterProps> = ({
   quality,
   rowZs,
+  terrainParams,
 }) => {
   const counts = useMemo(() => {
     if (quality === "ultra") {
@@ -91,7 +93,7 @@ export const InstancedGroundClutter: React.FC<InstancedGroundClutterProps> = ({
     if (pebbleRef.current) {
       for (let i = 0; i < counts.pebbles; i++) {
         const [x, z] = pickFieldXY(i + 10, false);
-        const y = sampleFarmElevation(x, z);
+        const y = sampleFarmElevation(x, z, terrainParams);
         const s = 0.5 + pseudoRand(i * 3.1) * 1.1;
         dummy.position.set(x, y + 0.002, z);
         dummy.rotation.set(
@@ -114,7 +116,7 @@ export const InstancedGroundClutter: React.FC<InstancedGroundClutterProps> = ({
     if (grassRef.current) {
       for (let i = 0; i < counts.grass; i++) {
         const [x, z] = pickFieldXY(i + 2000, true);
-        const y = sampleFarmElevation(x, z);
+        const y = sampleFarmElevation(x, z, terrainParams);
         const s = 0.7 + pseudoRand(i * 2.3) * 0.95;
         dummy.position.set(x, y, z);
         dummy.rotation.set(
@@ -136,7 +138,7 @@ export const InstancedGroundClutter: React.FC<InstancedGroundClutterProps> = ({
     if (stalkRef.current) {
       for (let i = 0; i < counts.stalks; i++) {
         const [x, z] = pickFieldXY(i + 5000, true);
-        const y = sampleFarmElevation(x, z);
+        const y = sampleFarmElevation(x, z, terrainParams);
         const s = 0.75 + pseudoRand(i * 4.9) * 0.85;
         dummy.position.set(x, y, z);
         dummy.rotation.set(
@@ -158,7 +160,7 @@ export const InstancedGroundClutter: React.FC<InstancedGroundClutterProps> = ({
     if (weedRef.current) {
       for (let i = 0; i < counts.weeds; i++) {
         const [x, z] = pickFieldXY(i + 8000, true);
-        const y = sampleFarmElevation(x, z);
+        const y = sampleFarmElevation(x, z, terrainParams);
         const s = 0.7 + pseudoRand(i * 3.8) * 0.9;
         dummy.position.set(x, y, z);
         dummy.rotation.set(0, pseudoRand(i * 2.9) * Math.PI * 2, 0);
@@ -172,7 +174,7 @@ export const InstancedGroundClutter: React.FC<InstancedGroundClutterProps> = ({
       weedRef.current.instanceMatrix.needsUpdate = true;
       if (weedRef.current.instanceColor) weedRef.current.instanceColor.needsUpdate = true;
     }
-  }, [counts, rowZs]);
+  }, [counts, rowZs, terrainParams]);
 
   return (
     <group>
@@ -207,6 +209,7 @@ export const InstancedGroundClutter: React.FC<InstancedGroundClutterProps> = ({
 
 interface TireTracksLayerProps {
   tracks: TireTrackStamp[];
+  terrainParams?: TerrainSampleParams;
 }
 
 const MAX_TREAD_STAMPS = 600;
@@ -214,7 +217,10 @@ const MAX_TREAD_STAMPS = 600;
 /**
  * Persistent 3D tire-tread lug impressions stamped behind Agrover's 4 wheels.
  */
-export const TireTracksLayer: React.FC<TireTracksLayerProps> = ({ tracks }) => {
+export const TireTracksLayer: React.FC<TireTracksLayerProps> = ({
+  tracks,
+  terrainParams,
+}) => {
   const geo = useMemo(() => new THREE.BoxGeometry(0.032, 0.004, 0.056), []);
   const mat = useMemo(
     () =>
@@ -236,7 +242,7 @@ export const TireTracksLayer: React.FC<TireTracksLayerProps> = ({ tracks }) => {
 
     for (let i = 0; i < visible.length; i++) {
       const tr = visible[i];
-      const y = sampleFarmElevation(tr.x, tr.z) + 0.0025;
+      const y = sampleFarmElevation(tr.x, tr.z, terrainParams) + 0.0025;
       dummy.position.set(tr.x, y, tr.z);
       dummy.rotation.set(0, tr.yaw, 0);
       dummy.scale.set(1, 1, 1);
@@ -244,7 +250,7 @@ export const TireTracksLayer: React.FC<TireTracksLayerProps> = ({ tracks }) => {
       mesh.setMatrixAt(i, dummy.matrix);
     }
     mesh.instanceMatrix.needsUpdate = true;
-  }, [tracks]);
+  }, [tracks, terrainParams]);
 
   return (
     <instancedMesh

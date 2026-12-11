@@ -159,10 +159,22 @@ export function createSoilPbrMaps(resolution = 512): SoilPbrMaps {
   };
 }
 
-export function sampleFarmElevation(x: number, z: number): number {
-  const rowZs = [-1.05, 0.0, 1.05];
-  let bedBoost = 0;
+export interface TerrainSampleParams {
+  rowZs?: number[];
+  sideSlopeDeg?: number;
+  furrowRoughness?: number;
+}
 
+export function sampleFarmElevation(
+  x: number,
+  z: number,
+  params?: TerrainSampleParams
+): number {
+  const rowZs = params?.rowZs ?? [-1.05, 0.0, 1.05];
+  const slopeDeg = params?.sideSlopeDeg ?? 0;
+  const roughness = params?.furrowRoughness ?? 0.35;
+
+  let bedBoost = 0;
   const plotMaskX = Math.max(0, Math.min(1, (3.1 - Math.abs(x)) / 0.5));
   if (plotMaskX > 0) {
     for (const rz of rowZs) {
@@ -174,10 +186,18 @@ export function sampleFarmElevation(x: number, z: number): number {
     }
   }
 
+  const roughScale = 0.25 + roughness * 1.45;
   const outerDist = Math.max(0, Math.hypot(x * 0.65, z * 0.85) - 2.2);
   const undulation =
-    0.014 * Math.sin(x * 0.55) * Math.cos(z * 0.65) +
-    0.008 * Math.sin(x * 1.4 + z * 1.1) * Math.min(1, outerDist * 0.5);
+    (0.014 * Math.sin(x * 0.55) * Math.cos(z * 0.65) +
+      0.011 * Math.sin(x * 2.1 + z * 1.6) * Math.cos(x * 1.3 - z * 2.2) * (0.25 + roughness) +
+      0.008 * Math.sin(x * 1.4 + z * 1.1) * Math.min(1, outerDist * 0.5)) *
+    roughScale;
 
-  return bedBoost + undulation;
+  // True lateral side-slope across the active agricultural plot (clamped gently at outer horizon)
+  const slopeTan = Math.tan((slopeDeg * Math.PI) / 180);
+  const clampedZ = Math.max(-4.5, Math.min(4.5, z));
+  const slopeOffset = -clampedZ * slopeTan * Math.max(0, Math.min(1, (7.0 - Math.abs(z)) / 2.5));
+
+  return bedBoost + undulation + slopeOffset;
 }

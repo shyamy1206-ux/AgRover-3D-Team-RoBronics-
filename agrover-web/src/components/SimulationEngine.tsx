@@ -1,18 +1,22 @@
 import React, { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { FARM_CROPS } from "../data/farmPlot";
+import { buildFarmCrops, getFarmRowZs, getRowObstacle } from "../data/farmPlot";
 import {
   ArmPose,
   CteSample,
   DriveCommand,
+  EnvironmentConfig,
   FarmLogEntry,
+  FaultInjectionState,
+  HARDWARE_PROFILES,
+  HardwareProfileId,
   NavStackMode,
   RoverTelemetry,
   ScanZone,
-  StressFlags,
   Waypoint,
 } from "../types/agrover";
+import { sampleFarmElevation, TerrainSampleParams } from "../utils/soilTextures";
 import { CaptureRequest } from "./CameraPiPFeed";
 import { checkArmSelfCollision } from "./ArmReachEnvelope";
 
@@ -21,6 +25,8 @@ export const DIP_PROBE_POSE: ArmPose = { yawDeg: 24, shoulderDeg: 30, elbowDeg: 
 export const INSPECT_LEAF_POSE: ArmPose = { yawDeg: 25, shoulderDeg: 52, elbowDeg: -52 };
 
 export const SCAN_DURATION_SEC = 2.5;
+const WHEELBASE_HALF = 0.155;
+const TRACK_HALF = 0.18;
 
 export function computeCropScanPose(progress01: number, yawDeg: number): ArmPose {
   const p = THREE.MathUtils.clamp(progress01, 0, 1);
@@ -44,13 +50,32 @@ export function computeCropScanPose(progress01: number, yawDeg: number): ArmPose
 
 function computeAimYawToNearestCrop(
   t: RoverTelemetry,
-  farmMode: boolean
+  farmMode: boolean,
+  env: EnvironmentConfig
 ): { yawDeg: number; kind: "healthy" | "weed" | "dry"; moisturePct: number; tempC: number } {
   const candidates = farmMode
-    ? FARM_CROPS
+    ? buildFarmCrops(env.rowCount, env.rowSpacingM, env.soilMoisturePct - 14)
     : [
-        { id: "bench_healthy", x: 0.45, z: -0.14, rowIdx: 0, kind: "healthy" as const, moisturePct: 38.4, tempC: 24.1, scale: 1 },
-        { id: "bench_weed", x: 0.56, z: 0.16, rowIdx: 0, kind: "weed" as const, moisturePct: 27.2, tempC: 25.6, scale: 1 },
+        {
+          id: "bench_healthy",
+          x: 0.45,
+          z: -0.14,
+          rowIdx: 0,
+          kind: "healthy" as const,
+          moisturePct: env.soilMoisturePct + 12,
+          tempC: 24.1,
+          scale: 1,
+        },
+        {
+          id: "bench_weed",
+          x: 0.56,
+          z: 0.16,
+          rowIdx: 0,
+          kind: "weed" as const,
+          moisturePct: env.soilMoisturePct + 4,
+          tempC: 25.6,
+          scale: 1,
+        },
       ];
 
   const baseX = t.x + 0.145 * Math.cos(t.yaw);
@@ -86,7 +111,9 @@ interface SimulationEngineProps {
   estopped: boolean;
   liveTwinConnected: boolean;
   navStack: NavStackMode;
-  stress: StressFlags;
+  hardwareProfile: HardwareProfileId;
+  env: EnvironmentConfig;
+  faults: FaultInjectionState;
   waypoints: Waypoint[];
   driveCmd: DriveCommand;
   continuousSeed: boolean;
@@ -124,7 +151,9 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({
   estopped,
   liveTwinConnected,
   navStack,
-  stress,
+  hardwareProfile,
+  env,
+  faults,
   waypoints,
   driveCmd,
   continuousSeed,
@@ -158,6 +187,8 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({
   const wasFarmMode = useRef(false);
   const probeLoggedForStopRef = useRef(false);
   const trackDistAccRef = useRef(0);
+  const drHeadingDriftRef = useRef(0);
+  const jamCooldownRef = useRef(0);
 
   const lastManualTriggerRef = useRef(0);
   const scanTimerRef = useRef(0);
@@ -165,7 +196,7 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({
   const capturedZonesRef = useRef<Set<ScanZone>>(new Set());
 
   const startVerticalScan = (t: RoverTelemetry) => {
-    const aim = computeAimYawToNearestCrop(t, farmMode);
+    const aim = computeAimYawToNearestCrop(t, farmMode, env);
     scanYawRef.current = aim.yawDeg;
     scanTimerRef.current = 0;
     capturedZonesRef.current.clear();
@@ -214,19 +245,37 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({
   const triggerSeedDropEvent = (t: RoverTelemetry, traveledDistM: number) => {
     if (t.hopperRemainingSeeds <= 0) return;
     dropSeqRef.current += 1;
-    seedWheelTargetRef.current += Math.PI / 4;
+    const mod = dropSeqRef.current;
+
+    // Seed Hopper Jam / Optical Miss Fault (TMC2209 StallGuard + auto retry pulse)
+    if (faults.hopperJamFault && mod % 3 === 1) {
+      t.hopperJamAlert = true;
+      t.hopperRetryCount += 1;
+      t.missedDrops += 1;
+      t.lastDropStatus = "JAM_RETRY";
+      seedWheelTargetRef.current -= Math.PI / 10; // reverse unjam nudge
+      jamCooldownRef.current = 0.85;
+      const totalAttempts = t.seedsPlanted + t.missedDrops;
+      const errors = t.missedDrops + t.extraDrops;
+      t.plantingAccuracyPct =
+        totalAttempts > 0 ? Math.max(0, ((totalAttempts - errors) / totalAttempts) * 100) : 100;
+      return;
+    }
+
+    const wasJammed = t.hopperJamAlert;
+    t.hopperJamAlert = false;
+    seedWheelTargetRef.current += Math.PI / 4 + (wasJammed ? Math.PI / 10 : 0);
     t.opticalFlashUntil = performance.now() + 260;
 
-    // Realistic rare optical sensor miss / double-drop under heavy vibration
-    const underStress = stress.wetMudSlip || stress.sideSlope12Deg;
-    const mod = dropSeqRef.current;
-    let status: RoverTelemetry["lastDropStatus"] = "OK";
+    const heavyVibration = env.slipPct >= 25 || env.sideSlopeDeg >= 8 || env.furrowRoughness > 0.6;
+    let status: RoverTelemetry["lastDropStatus"] = wasJammed ? "STALL_CLEARED" : "OK";
     let droppedCount = 1;
-    if (underStress && mod % 17 === 0) {
+
+    if (!wasJammed && heavyVibration && mod % 16 === 0) {
       status = "MISSED";
       droppedCount = 0;
       t.missedDrops += 1;
-    } else if (underStress && mod % 23 === 0) {
+    } else if (!wasJammed && heavyVibration && mod % 21 === 0) {
       status = "DOUBLE";
       droppedCount = 2;
       t.extraDrops += 1;
@@ -257,6 +306,22 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({
     const t = telemetryRef.current;
     simElapsedRef.current += dt;
 
+    const rowZs = getFarmRowZs(env.rowCount, env.rowSpacingM);
+    const terrainParams: TerrainSampleParams = {
+      rowZs,
+      sideSlopeDeg: env.sideSlopeDeg,
+      furrowRoughness: env.furrowRoughness,
+    };
+
+    if (jamCooldownRef.current > 0) {
+      jamCooldownRef.current = Math.max(0, jamCooldownRef.current - dt);
+      if (jamCooldownRef.current === 0 && !faults.hopperJamFault) {
+        t.hopperJamAlert = false;
+      }
+    } else if (!faults.hopperJamFault && t.hopperJamAlert) {
+      t.hopperJamAlert = false;
+    }
+
     if (manualScanTrigger !== lastManualTriggerRef.current) {
       lastManualTriggerRef.current = manualScanTrigger;
       if (!estopped && !farmMode && !cadMode) {
@@ -264,19 +329,22 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({
       }
     }
 
-    // Reset mission state cleanly when toggling Farm Simulation on/off
     if (farmMode && !wasFarmMode.current) {
       wasFarmMode.current = true;
       wpIdxRef.current = 0;
       phaseTimer.current = 0;
       rowDistAcc.current = 0;
       spacingAcc.current = 0;
+      drHeadingDriftRef.current = 0;
       const startWp = waypoints[0] ?? { x: -2.2, z: 0, yaw: 0 };
       t.x = startWp.x;
       t.z = startWp.z;
       t.yaw = startWp.yaw;
       t.scanActive = false;
       t.scanProgress = 0;
+      t.obstacleAvoidanceActive = false;
+      t.obstacleHaltActive = false;
+      t.hopperJamAlert = false;
       t.simPhase = "NAVIGATING_ROW";
       targetArmPoseRef.current = { ...STOW_POSE };
     } else if (!farmMode && wasFarmMode.current) {
@@ -284,9 +352,16 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({
       t.x = 0;
       t.z = 0;
       t.yaw = 0;
+      t.elevationY = 0;
+      t.pitchDeg = 0;
+      t.rollDeg = 0;
+      t.wheelSinkageM = 0;
+      t.headingDriftDeg = 0;
       t.crossTrackErrorM = 0;
       t.probeInserted = false;
       t.scanActive = false;
+      t.obstacleAvoidanceActive = false;
+      t.obstacleHaltActive = false;
       if (!estopped) t.simPhase = "IDLE";
     }
 
@@ -306,7 +381,6 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({
       t.simPhase = farmMode ? "NAVIGATING_ROW" : "IDLE";
     }
 
-    // Smoothly interpolate 3-DOF arm joints & seed wheel unless driven by Live Twin
     const ap = armPoseRef.current;
     if (!liveTwinConnected) {
       const tp = targetArmPoseRef.current;
@@ -325,32 +399,70 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({
     t.armSelfCollision = checkArmSelfCollision(ap);
     t.probeInserted = !t.scanActive && ap.shoulderDeg > 20 && ap.elbowDeg < -15;
     if (t.probeInserted && !liveTwinConnected) {
-      const aim = computeAimYawToNearestCrop(t, farmMode);
+      const aim = computeAimYawToNearestCrop(t, farmMode, env);
       t.soilMoisturePct = aim.moisturePct;
       t.soilTempC = aim.tempC;
     }
 
+    t.gnssFixValid = !faults.gnssDropout && navStack !== "STACK_A";
+    t.magRejected = faults.motorEmiSpike && navStack === "STACK_C";
+
+    const rowObs = getRowObstacle(env.rowCount, env.rowSpacingM);
+
+    // Distance to front crop or injected obstacle (JSN-SR04T ultrasonic)
+    const sensorOriginX = t.x + 0.22 * Math.cos(t.yaw);
+    const sensorOriginZ = t.z - 0.22 * Math.sin(t.yaw);
+    let minFront = 2.6;
+    let obstacleAheadDist = 9.9;
+
+    if (farmMode && faults.obstacleIntrusion) {
+      const ox = rowObs.x - sensorOriginX;
+      const oz = rowObs.z - sensorOriginZ;
+      const fwdDot = ox * Math.cos(t.yaw) - oz * Math.sin(t.yaw);
+      const latDist = Math.abs(ox * Math.sin(t.yaw) + oz * Math.cos(t.yaw));
+      if (fwdDot > -0.15 && latDist < 0.42) {
+        obstacleAheadDist = Math.max(0.14, fwdDot - rowObs.radiusM);
+        if (obstacleAheadDist < minFront) minFront = obstacleAheadDist;
+      }
+    }
+    const cropsForSensor = farmMode
+      ? buildFarmCrops(env.rowCount, env.rowSpacingM, env.soilMoisturePct - 14)
+      : [];
+    for (const c of cropsForSensor) {
+      const dx = c.x - (t.x + 0.35 * Math.cos(t.yaw));
+      const dz = c.z - (t.z - 0.35 * Math.sin(t.yaw));
+      const d = Math.hypot(dx, dz);
+      if (d < minFront) minFront = d;
+    }
+    t.frontDistM = Math.max(0.16, minFront);
+    t.rearDistM = 2.4;
+
+    const slipFactor = THREE.MathUtils.clamp(1.0 - env.slipPct / 100, 0.45, 0.98);
     const applyDiffDrive = (vLinear: number, vAngular: number) => {
       if (liveTwinConnected) return;
       const wheelRad = 0.0675;
       const trackW = 0.36;
-      const slipFactor = stress.wetMudSlip ? 0.65 : 1.0; // 35% wheel slip
-      const vLeft = vLinear - (vAngular * trackW) / 2;
-      const vRight = vLinear + (vAngular * trackW) / 2;
-      const omegaL = vLeft / wheelRad;
-      const omegaR = vRight / wheelRad;
-      const rpmL = (omegaL * 60) / (2 * Math.PI);
-      const rpmR = (omegaR * 60) / (2 * Math.PI);
+      const vLeftCmd = vLinear - (vAngular * trackW) / 2;
+      const vRightCmd = vLinear + (vAngular * trackW) / 2;
+      const rpmL = ((vLeftCmd / wheelRad) * 60) / (2 * Math.PI);
+      const rpmR = ((vRightCmd / wheelRad) * 60) / (2 * Math.PI);
 
-      wheelAnglesRef.current[0] += omegaL * dt;
-      wheelAnglesRef.current[2] += omegaL * dt;
-      wheelAnglesRef.current[1] += omegaR * dt;
-      wheelAnglesRef.current[3] += omegaR * dt;
+      wheelAnglesRef.current[0] += (vLeftCmd / wheelRad) * dt;
+      wheelAnglesRef.current[2] += (vLeftCmd / wheelRad) * dt;
+      wheelAnglesRef.current[1] += (vRightCmd / wheelRad) * dt;
+      wheelAnglesRef.current[3] += (vRightCmd / wheelRad) * dt;
       t.wheelRpm = [rpmL, rpmR, rpmL, rpmR];
 
-      const effectiveLin = vLinear * slipFactor;
-      const slopeDriftZ = stress.sideSlope12Deg ? 0.045 * dt : 0;
-      t.yaw = normalizeAngle(t.yaw + vAngular * dt);
+      // Asymmetrical wheel slip / mud clog slows effective left wheels by +30%
+      const vLeftEff = vLeftCmd * slipFactor * (faults.leftWheelClog ? 0.7 : 1.0);
+      const vRightEff = vRightCmd * slipFactor;
+      const effectiveLin = (vLeftEff + vRightEff) / 2;
+      const effectiveAng = (vRightEff - vLeftEff) / trackW;
+
+      const slopeDownhillRate = Math.sin((env.sideSlopeDeg * Math.PI) / 180) * 0.24;
+      const slopeDriftZ = slopeDownhillRate * dt;
+
+      t.yaw = normalizeAngle(t.yaw + effectiveAng * dt);
       t.x += effectiveLin * Math.cos(t.yaw) * dt;
       t.z -= effectiveLin * Math.sin(t.yaw) * dt - slopeDriftZ;
 
@@ -365,7 +477,6 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({
       if (t.scanActive) {
         advanceVerticalScan(t, dt);
       }
-
       const vLin = driveCmd.linear * 0.45;
       const vAng = driveCmd.angular * 1.1;
       applyDiffDrive(vLin, vAng);
@@ -383,98 +494,199 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({
       }
     } else if (farmMode && !liveTwinConnected) {
       const wp = waypoints[wpIdxRef.current];
+      t.obstacleAvoidanceActive = false;
+      t.obstacleHaltActive = false;
+
       if (!wp) {
         t.simPhase = "MISSION_COMPLETE";
         t.wheelRpm = [0, 0, 0, 0];
-      } else if (t.simPhase === "NAVIGATING_ROW") {
-        const dx = wp.x - t.x;
-        const dz = wp.z - t.z;
-        const dist = Math.hypot(dx, dz);
-
-        if (dist < 0.06) {
+      } else if (
+        t.simPhase === "NAVIGATING_ROW" ||
+        t.simPhase === "HEADLAND_UTURN" ||
+        t.simPhase === "OBSTACLE_HALT"
+      ) {
+        // Ultrasonic safety check against injected Row 1 obstacle
+        const obsCloseForB =
+          faults.obstacleIntrusion && navStack === "STACK_B" && obstacleAheadDist < 0.42;
+        if (obsCloseForB) {
+          t.simPhase = "OBSTACLE_HALT";
+          t.obstacleHaltActive = true;
           t.wheelRpm = [0, 0, 0, 0];
-          if (wp.inspect) {
-            t.simPhase = "PAUSED_DIP_PROBE";
-            phaseTimer.current = 0;
-            probeLoggedForStopRef.current = false;
-            const aim = computeAimYawToNearestCrop(t, true);
-            targetArmPoseRef.current = {
-              yawDeg: aim.yawDeg,
-              shoulderDeg: DIP_PROBE_POSE.shoulderDeg,
-              elbowDeg: DIP_PROBE_POSE.elbowDeg,
-            };
-          } else {
-            wpIdxRef.current += 1;
-            if (wpIdxRef.current >= waypoints.length) {
-              t.simPhase = "MISSION_COMPLETE";
-            }
-          }
         } else {
-          const desiredYaw = Math.atan2(-dz, dx);
-          const headingErr = normalizeAngle(desiredYaw - t.yaw);
-
-          // Stack C (UKF + MPPI) vs Stack B (ES-EKF + Pure Pursuit) under field stress
-          const mudPerturb = stress.wetMudSlip
-            ? Math.sin(performance.now() * 0.003) * (navStack === "STACK_C" ? 0.04 : 0.22)
-            : 0;
-          const magPerturb = stress.magInterference
-            ? Math.cos(performance.now() * 0.0045) * (navStack === "STACK_C" ? 0.03 : 0.28)
-            : 0;
-          const slopeBias = stress.sideSlope12Deg
-            ? navStack === "STACK_C"
-              ? 0.02
-              : -0.14
-            : 0;
-
-          const gain = navStack === "STACK_C" ? 3.2 : 1.75;
-          const vAng = THREE.MathUtils.clamp(
-            headingErr * gain + mudPerturb + magPerturb + slopeBias,
-            -1.2,
-            1.2
-          );
-          const vLin = Math.abs(headingErr) > 0.55 ? 0.14 : 0.44;
-          applyDiffDrive(vLin, vAng);
+          if (t.simPhase === "OBSTACLE_HALT") {
+            t.simPhase = "NAVIGATING_ROW";
+          }
 
           const prevWp = waypoints[Math.max(0, wpIdxRef.current - 1)];
-          const sameRow = Math.abs(prevWp.z - wp.z) < 0.08;
-          const rawCte = sameRow ? Math.abs(t.z - wp.z) : 0.025;
-          const stackPenalty =
-            navStack === "STACK_B"
-              ? (stress.wetMudSlip ? 0.045 : 0.015) +
-                (stress.sideSlope12Deg ? 0.055 : 0) +
-                (stress.magInterference ? 0.035 : 0)
-              : (stress.wetMudSlip ? 0.014 : 0) + (stress.sideSlope12Deg ? 0.016 : 0);
+          const isHeadland =
+            wpIdxRef.current > 0 &&
+            Math.abs(wp.z - prevWp.z) > 0.3 &&
+            Math.abs(wp.x - prevWp.x) < 0.4;
+          t.simPhase = isHeadland && env.autoHeadlandUturn ? "HEADLAND_UTURN" : "NAVIGATING_ROW";
 
-          t.crossTrackErrorM = Math.min(
-            0.23,
-            rawCte + stackPenalty + 0.009 * Math.abs(Math.sin(t.x * 2.5))
-          );
+          let targetX = wp.x;
+          let targetZ = wp.z;
 
-          if (sameRow) {
-            const ds = vLin * (stress.wetMudSlip ? 0.65 : 1.0) * dt;
-            rowDistAcc.current += ds;
-            spacingAcc.current += ds;
-            if (rowDistAcc.current >= 0.25) {
-              rowDistAcc.current -= 0.25;
-              triggerSeedDropEvent(t, spacingAcc.current);
-              spacingAcc.current = 0;
-            }
+          // Stack C LTV-MPC obstacle avoidance bypass curve around rock/pipe
+          if (
+            faults.obstacleIntrusion &&
+            navStack === "STACK_C" &&
+            !isHeadland &&
+            Math.abs(t.x - rowObs.x) < 0.68 &&
+            Math.abs(wp.z - rowObs.z) < 0.28
+          ) {
+            const dxRatio = (t.x - rowObs.x) / 0.68;
+            const bypassOffset = Math.max(0, Math.cos(dxRatio * (Math.PI / 2))) * 0.38;
+            targetZ = rowObs.z + bypassOffset;
+            t.obstacleAvoidanceActive = true;
           }
 
-          trailTimer.current += dt;
-          if (trailTimer.current > 0.12) {
-            trailTimer.current = 0;
-            const estErr =
-              navStack === "STACK_C"
-                ? 0.012
-                : 0.035 + (stress.magInterference ? 0.045 : 0);
-            const ukfJitterX = Math.sin(performance.now() * 0.004) * estErr;
-            const ukfJitterZ = Math.cos(performance.now() * 0.003) * estErr;
-            onTrailPoint(
-              [t.x, 0.024, t.z],
-              [t.x + ukfJitterX, 0.028, t.z + ukfJitterZ],
-              wpIdxRef.current
+          const dx = targetX - t.x;
+          const dz = targetZ - t.z;
+          const distToWp = Math.hypot(wp.x - t.x, wp.z - t.z);
+
+          if (distToWp < 0.08 && !t.obstacleAvoidanceActive) {
+            t.wheelRpm = [0, 0, 0, 0];
+            if (wp.inspect) {
+              t.simPhase = "PAUSED_DIP_PROBE";
+              phaseTimer.current = 0;
+              probeLoggedForStopRef.current = false;
+              const aim = computeAimYawToNearestCrop(t, true, env);
+              targetArmPoseRef.current = {
+                yawDeg: aim.yawDeg,
+                shoulderDeg: DIP_PROBE_POSE.shoulderDeg,
+                elbowDeg: DIP_PROBE_POSE.elbowDeg,
+              };
+            } else {
+              wpIdxRef.current += 1;
+              if (wpIdxRef.current >= waypoints.length) {
+                t.simPhase = "MISSION_COMPLETE";
+              }
+            }
+          } else {
+            const desiredYaw = Math.atan2(-dz, dx);
+            let perceivedHeadingErr = normalizeAngle(desiredYaw - t.yaw);
+
+            // Stack-specific estimation drift & disturbance physics
+            if (navStack === "STACK_A") {
+              // Raw encoder pulse counter + P steering: accumulates heading drift with slip/slope/clog/roughness
+              const driftRate =
+                ((env.slipPct - 4) * 0.004 +
+                  env.sideSlopeDeg * 0.008 +
+                  env.furrowRoughness * 0.035 +
+                  (faults.leftWheelClog ? 0.14 : 0)) *
+                dt;
+              drHeadingDriftRef.current = THREE.MathUtils.clamp(
+                drHeadingDriftRef.current + driftRate,
+                -0.85,
+                0.85
+              );
+              // Basic P controller thinks heading matches drifted encoders
+              perceivedHeadingErr = normalizeAngle(
+                perceivedHeadingErr - drHeadingDriftRef.current
+              );
+              t.headingDriftDeg = (drHeadingDriftRef.current * 180) / Math.PI;
+            } else if (navStack === "STACK_B") {
+              drHeadingDriftRef.current = THREE.MathUtils.lerp(
+                drHeadingDriftRef.current,
+                0,
+                Math.min(1, dt * 1.5)
+              );
+              const magNoise = faults.motorEmiSpike
+                ? Math.sin(simElapsedRef.current * 4.5) * 0.24 +
+                  Math.cos(simElapsedRef.current * 2.1) * 0.14
+                : 0;
+              const dropoutDrift = faults.gnssDropout
+                ? Math.sin(simElapsedRef.current * 0.7) * 0.11
+                : 0;
+              perceivedHeadingErr = normalizeAngle(
+                perceivedHeadingErr + magNoise + dropoutDrift
+              );
+              t.headingDriftDeg = ((magNoise + dropoutDrift) * 180) / Math.PI;
+            } else {
+              // Stack C (UKF + LTV-MPC): adapts to slip/slope and rejects EMI spikes
+              drHeadingDriftRef.current = THREE.MathUtils.lerp(
+                drHeadingDriftRef.current,
+                0,
+                Math.min(1, dt * 4.0)
+              );
+              const minorNoise =
+                (faults.motorEmiSpike ? 0.015 : 0) + (faults.gnssDropout ? 0.018 : 0);
+              const slopeComp =
+                Math.sin((env.sideSlopeDeg * Math.PI) / 180) *
+                (Math.abs(Math.cos(t.yaw)) * (Math.cos(t.yaw) >= 0 ? -0.22 : 0.22));
+              perceivedHeadingErr = normalizeAngle(
+                perceivedHeadingErr +
+                  slopeComp +
+                  Math.sin(simElapsedRef.current * 3.0) * minorNoise
+              );
+              t.headingDriftDeg = minorNoise * 25;
+            }
+
+            const hwSpec = HARDWARE_PROFILES[hardwareProfile];
+            const gain = navStack === "STACK_C" ? 3.35 : navStack === "STACK_B" ? 1.85 : 1.15;
+            const vAng = THREE.MathUtils.clamp(perceivedHeadingErr * gain, -1.25, 1.25);
+            const turnSpeed = isHeadland && env.autoHeadlandUturn ? 0.34 : 0.16;
+            const vLin = Math.abs(perceivedHeadingErr) > 0.55 ? turnSpeed : hwSpec.maxLinearMps;
+            applyDiffDrive(vLin, vAng);
+
+            const sameRow = Math.abs(prevWp.z - wp.z) < 0.08;
+            const nominalCte = sameRow ? Math.abs(t.z - wp.z) : 0.024;
+            const estPenalty =
+              navStack === "STACK_A"
+                ? 0.02 + Math.abs(drHeadingDriftRef.current) * 0.12
+                : navStack === "STACK_B"
+                  ? (env.slipPct / 100) * 0.075 +
+                    (env.sideSlopeDeg / 15) * 0.055 +
+                    (faults.motorEmiSpike ? 0.042 : 0) +
+                    (faults.gnssDropout ? 0.032 : 0) +
+                    (faults.leftWheelClog ? 0.048 : 0)
+                  : (env.slipPct / 100) * 0.022 +
+                    (env.sideSlopeDeg / 15) * 0.016 +
+                    (faults.gnssDropout ? 0.014 : 0) +
+                    (t.obstacleAvoidanceActive ? 0.025 : 0);
+
+            t.crossTrackErrorM = Number(
+              Math.min(
+                0.42,
+                (t.obstacleAvoidanceActive ? 0.038 : nominalCte) +
+                  estPenalty +
+                  0.006 * Math.abs(Math.sin(t.x * 2.5))
+              ).toFixed(4)
             );
+
+            if (sameRow) {
+              const ds = vLin * slipFactor * dt;
+              rowDistAcc.current += ds;
+              spacingAcc.current += ds;
+              if (rowDistAcc.current >= 0.25) {
+                rowDistAcc.current -= 0.25;
+                triggerSeedDropEvent(t, spacingAcc.current);
+                spacingAcc.current = 0;
+              }
+            }
+
+            trailTimer.current += dt;
+            if (trailTimer.current > 0.12) {
+              trailTimer.current = 0;
+              const estErr =
+                navStack === "STACK_A"
+                  ? 0.04 + Math.abs(drHeadingDriftRef.current) * 0.22
+                  : navStack === "STACK_B"
+                    ? 0.028 + (faults.motorEmiSpike ? 0.055 : 0) + (faults.gnssDropout ? 0.04 : 0)
+                    : 0.01;
+              const ukfJitterX = Math.sin(simElapsedRef.current * 4.0) * estErr;
+              const ukfJitterZ = Math.cos(simElapsedRef.current * 3.0) * estErr;
+              onTrailPoint(
+                [t.x, sampleFarmElevation(t.x, t.z, terrainParams) + 0.025, t.z],
+                [
+                  t.x + ukfJitterX,
+                  sampleFarmElevation(t.x, t.z, terrainParams) + 0.03,
+                  t.z + ukfJitterZ,
+                ],
+                wpIdxRef.current
+              );
+            }
           }
         }
       } else if (t.simPhase === "PAUSED_DIP_PROBE") {
@@ -495,7 +707,7 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({
         t.wheelRpm = [0, 0, 0, 0];
         const done = advanceVerticalScan(t, dt);
         if (done) {
-          const aim = computeAimYawToNearestCrop(t, true);
+          const aim = computeAimYawToNearestCrop(t, true, env);
           const ngrdi =
             aim.kind === "healthy" ? 0.46 : aim.kind === "weed" ? 0.18 : -0.07;
           const diagnosis =
@@ -538,11 +750,44 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({
       }
     }
 
-    // Dynamic terrain roll & per-wheel < 2.5 PSI ground pressure
-    const targetRoll = stress.sideSlope12Deg ? 12.0 : 0.0;
-    t.rollDeg = THREE.MathUtils.lerp(t.rollDeg, targetRoll, Math.min(1, dt * 6));
-    const basePsi = 1.84;
-    const lateralShift = (t.rollDeg / 12.0) * 0.36; // shifts weight onto downhill tires
+    // Terrain contact physics: sample all 4 wheel footprints in world coordinates
+    if (farmMode) {
+      const cosY = Math.cos(t.yaw);
+      const sinY = Math.sin(t.yaw);
+      const sampleWheelY = (lx: number, lz: number) => {
+        const wx = t.x + lx * cosY + lz * sinY;
+        const wz = t.z - lx * sinY + lz * cosY;
+        return sampleFarmElevation(wx, wz, terrainParams);
+      };
+      const hFL = sampleWheelY(WHEELBASE_HALF, -TRACK_HALF);
+      const hFR = sampleWheelY(WHEELBASE_HALF, TRACK_HALF);
+      const hRL = sampleWheelY(-WHEELBASE_HALF, -TRACK_HALF);
+      const hRR = sampleWheelY(-WHEELBASE_HALF, TRACK_HALF);
+
+      const sinkage = 0.002 + ((env.soilMoisturePct - 18) / 47) * 0.022;
+      t.wheelSinkageM = Number(sinkage.toFixed(4));
+      t.elevationY = THREE.MathUtils.lerp(
+        t.elevationY,
+        (hFL + hFR + hRL + hRR) / 4,
+        Math.min(1, dt * 12)
+      );
+      const targetPitchDeg =
+        (Math.atan2((hFL + hFR) / 2 - (hRL + hRR) / 2, WHEELBASE_HALF * 2) * 180) / Math.PI;
+      const targetRollDeg =
+        (Math.atan2((hFL + hRL) / 2 - (hFR + hRR) / 2, TRACK_HALF * 2) * 180) / Math.PI;
+      t.pitchDeg = THREE.MathUtils.lerp(t.pitchDeg, targetPitchDeg, Math.min(1, dt * 8));
+      t.rollDeg = THREE.MathUtils.lerp(t.rollDeg, targetRollDeg, Math.min(1, dt * 8));
+    } else {
+      t.elevationY = 0;
+      t.wheelSinkageM = 0;
+      t.rollDeg = THREE.MathUtils.lerp(t.rollDeg, env.sideSlopeDeg, Math.min(1, dt * 6));
+      t.pitchDeg = THREE.MathUtils.lerp(t.pitchDeg, 0, Math.min(1, dt * 6));
+    }
+
+    // Per-wheel < 2.5 PSI ground pressure (accounts for hardware profile, side-slope & wet mud sinkage)
+    const hwSpec = HARDWARE_PROFILES[hardwareProfile];
+    const basePsi = hwSpec.basePsi - t.wheelSinkageM * 6.5;
+    const lateralShift = Math.sin((t.rollDeg * Math.PI) / 180) * 1.65;
     const fl = basePsi - lateralShift;
     const rl = basePsi - lateralShift;
     const fr = basePsi + lateralShift;
@@ -550,31 +795,27 @@ export const SimulationEngine: React.FC<SimulationEngineProps> = ({
     t.wheelPsi = [fl, fr, rl, rr];
     t.groundPressurePsi = Math.max(fl, fr, rl, rr);
 
-    // Dynamic LiFePO4 12.8V 20Ah (256 Wh) power draw & runtime
+    // Dynamic LiFePO4 battery draw & runtime per active Hardware Build Profile
     const avgRpm =
       (Math.abs(t.wheelRpm[0]) +
         Math.abs(t.wheelRpm[1]) +
         Math.abs(t.wheelRpm[2]) +
         Math.abs(t.wheelRpm[3])) /
       4;
-    const driveCurrent = (avgRpm / 100) * (stress.wetMudSlip || stress.sideSlope12Deg ? 4.8 : 2.3);
+    const mudDragFactor = 2.2 + (env.slipPct / 45) * 2.8 + (env.sideSlopeDeg / 15) * 1.1;
+    const driveCurrent = (avgRpm / 100) * mudDragFactor + (faults.leftWheelClog ? 0.65 : 0);
     const armCurrent = t.scanActive || t.probeInserted ? 1.45 : 0.15;
-    const seederCurrent = performance.now() < t.opticalFlashUntil ? 0.85 : 0.12;
+    const seederCurrent =
+      t.hopperJamAlert ? 1.8 : performance.now() < t.opticalFlashUntil ? 0.85 : 0.12;
     t.currentDrawA = 1.35 + driveCurrent + armCurrent + seederCurrent;
     t.powerWatts = t.batteryVolts * t.currentDrawA;
-    t.batterySocPct = Math.max(5, 96 - (simElapsedRef.current * t.powerWatts) / (256 * 36));
+    t.batterySocPct = Math.max(
+      5,
+      96 - (simElapsedRef.current * t.powerWatts) / (hwSpec.batteryWh * 36)
+    );
     t.batteryVolts = 12.1 + (t.batterySocPct / 100) * 0.82;
-    t.remainingRuntimeHrs = (256 * (t.batterySocPct / 100)) / Math.max(10, t.powerWatts);
-
-    const fwdX = t.x + 0.35 * Math.cos(t.yaw);
-    const fwdZ = t.z - 0.35 * Math.sin(t.yaw);
-    let minFront = 2.6;
-    for (const c of FARM_CROPS) {
-      const d = Math.hypot(c.x - fwdX, c.z - fwdZ);
-      if (d < minFront) minFront = d;
-    }
-    t.frontDistM = Math.max(0.28, minFront);
-    t.rearDistM = 2.4;
+    t.remainingRuntimeHrs =
+      (hwSpec.batteryWh * (t.batterySocPct / 100)) / Math.max(10, t.powerWatts);
 
     cteSampleTimer.current += dt;
     if (farmMode && cteSampleTimer.current >= 0.25) {

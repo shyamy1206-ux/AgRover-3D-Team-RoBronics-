@@ -32,12 +32,73 @@ export interface TireTrackStamp {
   z: number;
   yaw: number;
 }
-export type NavStackMode = "STACK_C" | "STACK_B";
+export type NavStackMode = "STACK_A" | "STACK_B" | "STACK_C";
+export type SoilPreset = "DRY_LOAM" | "IRRIGATED_SOFT" | "WET_MUD";
+export type HardwareProfileId = "EYIC_STD" | "TORQUE_MUD" | "LIGHT_SCOUT";
 
-export interface StressFlags {
-  wetMudSlip: boolean; // 35% wheel slip
-  sideSlope12Deg: boolean; // 12 deg lateral terrain tilt
-  magInterference: boolean; // Magnetic yaw spikes on BNO085
+export interface HardwareProfileSpec {
+  id: HardwareProfileId;
+  name: string;
+  batteryWh: number;
+  basePsi: number;
+  maxLinearMps: number;
+  costInr: number;
+  summary: string;
+}
+
+export const HARDWARE_PROFILES: Record<HardwareProfileId, HardwareProfileSpec> = {
+  EYIC_STD: {
+    id: "EYIC_STD",
+    name: "eYIC ₹55k Standard",
+    batteryWh: 256,
+    basePsi: 1.84,
+    maxLinearMps: 0.44,
+    costInr: 55000,
+    summary: "2020 Frame • OG555 100RPM • 135×55mm Tires • 12.8V 20Ah LiFePO4",
+  },
+  TORQUE_MUD: {
+    id: "TORQUE_MUD",
+    name: "High-Torque Monsoon",
+    batteryWh: 320,
+    basePsi: 1.56,
+    maxLinearMps: 0.36,
+    costInr: 62500,
+    summary: "Wide 70mm Turf Tires (<1.6 PSI) • High-Gear OG555 • 25Ah Pack",
+  },
+  LIGHT_SCOUT: {
+    id: "LIGHT_SCOUT",
+    name: "Compact Row Scout",
+    batteryWh: 192,
+    basePsi: 2.08,
+    maxLinearMps: 0.52,
+    costInr: 48500,
+    summary: "Slim 45mm Tires • 15Ah LiFePO4 • High-Speed Canopy Patrol",
+  },
+};
+
+export interface EnvironmentConfig {
+  soilPreset: SoilPreset;
+  soilMoisturePct: number; // 18% .. 65%
+  slipPct: number; // 5% .. 45% longitudinal slip
+  sideSlopeDeg: number; // 0 .. 15 deg lateral terrain slope
+  furrowRoughness: number; // 0 .. 1 surface micro-undulation
+  rowSpacingM: number; // 0.75 .. 1.40 m
+  rowCount: 2 | 3;
+  autoHeadlandUturn: boolean;
+}
+
+export interface FaultInjectionState {
+  motorEmiSpike: boolean; // Motor EMI magnetometer distortion spike
+  leftWheelClog: boolean; // +30% asymmetrical left wheel slip / encoder error
+  gnssDropout: boolean; // u-blox NEO-M8N canopy/multipath dropout
+  hopperJamFault: boolean; // NEMA 17 + TMC2209 StallGuard seed jam / optical miss
+  obstacleIntrusion: boolean; // Rock/irrigation pipe obstacle on Row 1
+}
+
+export interface RowObstacle {
+  x: number;
+  z: number;
+  radiusM: number;
 }
 
 export interface CteSample {
@@ -169,8 +230,18 @@ export interface FarmLogEntry {
 export interface RoverTelemetry {
   x: number;
   z: number;
+  elevationY: number;
   yaw: number;
   rollDeg: number;
+  pitchDeg: number;
+  wheelSinkageM: number;
+  headingDriftDeg: number;
+  gnssFixValid: boolean;
+  magRejected: boolean;
+  obstacleAvoidanceActive: boolean;
+  obstacleHaltActive: boolean;
+  hopperJamAlert: boolean;
+  hopperRetryCount: number;
   wheelRpm: [number, number, number, number];
   wheelPsi: [number, number, number, number];
   groundPressurePsi: number;
@@ -193,7 +264,7 @@ export interface RoverTelemetry {
   missedDrops: number;
   extraDrops: number;
   plantingAccuracyPct: number;
-  lastDropStatus: "OK" | "MISSED" | "DOUBLE";
+  lastDropStatus: "OK" | "MISSED" | "DOUBLE" | "JAM_RETRY" | "STALL_CLEARED";
   opticalFlashUntil: number;
   scanActive: boolean;
   scanProgress: number;
@@ -203,9 +274,11 @@ export interface RoverTelemetry {
   simPhase:
     | "IDLE"
     | "NAVIGATING_ROW"
+    | "HEADLAND_UTURN"
     | "PAUSED_DIP_PROBE"
     | "PAUSED_CAM_SCAN"
     | "STOWING_ARM"
+    | "OBSTACLE_HALT"
     | "MISSION_COMPLETE"
     | "E_STOP";
 }
