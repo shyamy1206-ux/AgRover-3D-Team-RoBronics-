@@ -2,6 +2,7 @@ import React, { Component, useEffect, useState } from "react";
 import { Environment, Lightformer } from "@react-three/drei";
 import {
   Bloom,
+  BrightnessContrast,
   DepthOfField,
   EffectComposer,
   N8AO,
@@ -81,30 +82,30 @@ export const FarmAtmosphere: React.FC<FarmAtmosphereProps> = ({
     <>
       {farmMode ? (
         <>
-          {/* Real 2K Poly Haven CC0 Outdoor Morning Field HDRI Sky + IBL Reflections */}
+          {/* Real 2K Poly Haven CC0 Outdoor Morning Field HDRI Sky + Balanced IBL */}
           <Environment
             files="./hdri/farm_morning.hdr"
             background
-            backgroundBlurriness={0.02}
-            environmentIntensity={0.95}
+            backgroundBlurriness={0.015}
+            environmentIntensity={0.52}
           />
-          <fogExp2 attach="fog" args={["#cfc7b8", 0.042]} />
+          <fogExp2 attach="fog" args={["#d8cab5", 0.015]} />
 
-          {/* Sky blue overhead + warm loam soil bounce fill */}
-          <hemisphereLight args={["#bae6fd", "#6e4e32", 0.68]} />
+          {/* Subtle cool sky shadow fill + deep earth bounce so sunlit highlights pop */}
+          <hemisphereLight args={["#93c5fd", "#3d2817", 0.32]} />
 
           {isUltra ? (
             <CascadedSunRig
               sunDirection={SUN_DIR}
-              shadowMapSize={2048}
-              cascades={3}
-              maxFar={14}
+              shadowMapSize={1024}
+              cascades={2}
+              maxFar={12}
             />
           ) : (
             <directionalLight
               position={SUN_POS}
-              intensity={2.15}
-              color="#ffe9c8"
+              intensity={2.85}
+              color="#ffd9a0"
               castShadow
               shadow-mapSize={[shadowSize, shadowSize]}
               shadow-camera-left={-5.5}
@@ -124,35 +125,42 @@ export const FarmAtmosphere: React.FC<FarmAtmosphereProps> = ({
                 {isUltra ? (
                   <EffectComposer multisampling={0} renderPriority={1}>
                     <N8AO
-                      aoRadius={0.3}
-                      intensity={1.65}
+                      halfRes
+                      quality="low"
+                      aoRadius={0.28}
+                      intensity={2.1}
                       distanceFalloff={0.85}
-                      quality="medium"
                     />
-                    <DepthOfField
-                      target={dofTarget}
-                      focalLength={scanActive ? 0.038 : 0.024}
-                      bokehScale={scanActive ? 2.5 : 1.35}
-                      height={480}
-                    />
+                    {scanActive ? (
+                      <DepthOfField
+                        target={dofTarget}
+                        focalLength={0.03}
+                        bokehScale={1.85}
+                        height={360}
+                      />
+                    ) : (
+                      <></>
+                    )}
                     <Bloom
                       mipmapBlur
-                      luminanceThreshold={0.95}
-                      luminanceSmoothing={0.25}
-                      intensity={0.28}
+                      luminanceThreshold={1.08}
+                      luminanceSmoothing={0.2}
+                      intensity={0.2}
                     />
-                    <Vignette eskil={false} offset={0.2} darkness={0.28} />
+                    <BrightnessContrast brightness={-0.025} contrast={0.14} />
+                    <Vignette eskil={false} offset={0.22} darkness={0.36} />
                     <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
                   </EffectComposer>
                 ) : (
                   <EffectComposer multisampling={0} renderPriority={1}>
                     <Bloom
                       mipmapBlur
-                      luminanceThreshold={0.95}
-                      luminanceSmoothing={0.25}
-                      intensity={0.24}
+                      luminanceThreshold={1.05}
+                      luminanceSmoothing={0.22}
+                      intensity={0.18}
                     />
-                    <Vignette eskil={false} offset={0.22} darkness={0.3} />
+                    <BrightnessContrast brightness={-0.02} contrast={0.11} />
+                    <Vignette eskil={false} offset={0.22} darkness={0.32} />
                     <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
                   </EffectComposer>
                 )}

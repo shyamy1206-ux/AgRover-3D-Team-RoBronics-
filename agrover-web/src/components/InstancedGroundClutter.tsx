@@ -34,12 +34,12 @@ export const InstancedGroundClutter: React.FC<InstancedGroundClutterProps> = ({
 
   const counts = useMemo(() => {
     if (quality === "ultra") {
-      return { rocks: 320, grass: 520, weeds: 160 };
+      return { rocks: 140, grass: 240, weeds: 80 };
     }
     if (quality === "high") {
-      return { rocks: 180, grass: 280, weeds: 90 };
+      return { rocks: 80, grass: 140, weeds: 45 };
     }
-    return { rocks: 80, grass: 130, weeds: 45 };
+    return { rocks: 40, grass: 60, weeds: 20 };
   }, [quality]);
 
   const rockAsset = useMemo(
@@ -163,21 +163,18 @@ export const InstancedGroundClutter: React.FC<InstancedGroundClutterProps> = ({
         ref={rockRef}
         key={`rocks_${counts.rocks}`}
         args={[rockAsset.geometry, rockAsset.material, counts.rocks]}
-        castShadow
         receiveShadow
       />
       <instancedMesh
         ref={grassRef}
         key={`gra_${counts.grass}`}
         args={[grassAsset.geometry, grassAsset.material, counts.grass]}
-        castShadow
         receiveShadow
       />
       <instancedMesh
         ref={weedRef}
         key={`wed_${counts.weeds}`}
         args={[weedAsset.geometry, weedAsset.material, counts.weeds]}
-        castShadow
         receiveShadow
       />
     </group>

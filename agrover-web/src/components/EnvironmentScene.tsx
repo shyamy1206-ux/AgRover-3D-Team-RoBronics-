@@ -127,11 +127,11 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
   );
 
   const wetness01 = Math.max(0, Math.min(1, (env.soilMoisturePct - 18) / 47));
-  const soilRoughness = 0.98 - wetness01 * 0.62;
-  const soilMetalness = 0.02 + wetness01 * 0.12;
+  const soilRoughness = 1.0 - wetness01 * 0.62;
+  const soilMetalness = 0.02 + wetness01 * 0.1;
   const soilTint = useMemo(() => {
-    const dry = new THREE.Color("#d8b38c");
-    const mud = new THREE.Color("#5a402c");
+    const dry = new THREE.Color("#9e734e");
+    const mud = new THREE.Color("#3b2617");
     return "#" + dry.lerp(mud, wetness01 * 0.85).getHexString();
   }, [wetness01]);
 
@@ -178,8 +178,8 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
           "#include <map_fragment>",
           `#include <map_fragment>
            vec4 soilDet = texture2D(uSoilDetailMap, vSoilDetailUv);
-           float detailMask = clamp(0.18 + 0.48 * (0.5 + 0.5 * sin(vSoilMacroUv.x * 4.3 + cos(vSoilMacroUv.y * 3.7))), 0.08, 0.72);
-           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * (0.65 + 0.7 * soilDet.rgb), detailMask);`
+           float detailMask = clamp(0.18 + 0.45 * (0.5 + 0.5 * sin(vSoilMacroUv.x * 4.3 + cos(vSoilMacroUv.y * 3.7))), 0.08, 0.68);
+           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * (0.82 + 0.36 * soilDet.rgb), detailMask);`
         );
     };
     mat.needsUpdate = true;
@@ -249,9 +249,9 @@ export const EnvironmentScene: React.FC<EnvironmentSceneProps> = ({
     []
   );
 
-  // High-subdivision 256x256 displaced terrain sculpted into agricultural rows & furrows
+  // Sculpted 160x160 terrain geometry (fast vertex budget + 2K normal/displacement relief)
   const sculptedTerrainGeo = useMemo(() => {
-    const geo = new THREE.PlaneGeometry(24, 24, 256, 256);
+    const geo = new THREE.PlaneGeometry(24, 24, 160, 160);
     geo.rotateX(-Math.PI / 2);
     return geo;
   }, []);

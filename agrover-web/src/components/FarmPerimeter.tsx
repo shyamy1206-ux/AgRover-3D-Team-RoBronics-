@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { useGLTF, useTexture } from "@react-three/drei";
 import * as THREE from "three";
 import { GraphicsQuality } from "../types/agrover";
@@ -25,11 +25,46 @@ const TREE_PLACEMENTS: Array<{
   { x: -1.8, z: 6.3, yaw: 4.4, scale: 1.22 },
   { x: -6.4, z: 5.1, yaw: 1.1, scale: 1.38 },
   { x: -7.9, z: 1.8, yaw: 3.2, scale: 1.46 },
-  { x: -8.2, z: -2.4, yaw: 5.7, scale: 1.28 },
-  { x: 9.8, z: -7.4, yaw: 1.5, scale: 1.65 },
-  { x: -9.6, z: -8.1, yaw: 4.1, scale: 1.6 },
-  { x: 9.4, z: 7.6, yaw: 2.9, scale: 1.58 },
 ];
+
+interface TreePartMeshProps {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  placements: Array<{ x: number; y: number; z: number; yaw: number; scale: number }>;
+}
+
+const InstancedTreeSubMesh: React.FC<TreePartMeshProps> = ({
+  geometry,
+  material,
+  placements,
+}) => {
+  const ref = useRef<THREE.InstancedMesh>(null);
+
+  useEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const dummy = new THREE.Object3D();
+    placements.forEach((p, i) => {
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set(0, p.yaw, 0);
+      dummy.scale.set(p.scale, p.scale, p.scale);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+  }, [placements]);
+
+  return (
+    <instancedMesh
+      ref={ref}
+      key={`tree_part_${placements.length}`}
+      args={[geometry, material, placements.length]}
+      castShadow
+      receiveShadow
+      frustumCulled={false}
+    />
+  );
+};
 
 export const FarmPerimeter: React.FC<FarmPerimeterProps> = ({
   quality,
@@ -52,43 +87,40 @@ export const FarmPerimeter: React.FC<FarmPerimeterProps> = ({
     fenceMaps.map.colorSpace = THREE.SRGBColorSpace;
   }, [fenceMaps]);
 
-  const preparedTreeProto = useMemo(() => {
-    const clone = treeGltf.scene.clone(true);
-    clone.traverse((obj) => {
+  const treeSubMeshes = useMemo(() => {
+    const parts: Array<{ geometry: THREE.BufferGeometry; material: THREE.Material }> = [];
+    treeGltf.scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (!mesh.isMesh) return;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      for (const m of mats) {
-        const std = m as THREE.MeshStandardMaterial;
-        if (!std) continue;
-        if (std.name.includes("leaves")) {
-          std.transparent = false;
-          std.alphaTest = 0.42;
-          std.depthWrite = true;
-          std.side = THREE.DoubleSide;
-          std.roughness = Math.max(std.roughness ?? 0.65, 0.58);
-        } else {
-          std.roughness = Math.max(std.roughness ?? 0.85, 0.78);
-        }
-        std.needsUpdate = true;
+      const orig = (
+        Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
+      ) as THREE.MeshStandardMaterial;
+      if (!orig) return;
+      const mat = orig.clone();
+      if (mat.name.includes("leaves")) {
+        mat.transparent = false;
+        mat.alphaTest = 0.42;
+        mat.depthWrite = true;
+        mat.side = THREE.DoubleSide;
+        mat.roughness = 0.68;
+        mat.color.set("#d9e5b8");
+      } else {
+        mat.roughness = 0.88;
       }
+      mat.needsUpdate = true;
+      parts.push({ geometry: mesh.geometry, material: mat });
     });
-    return clone;
+    return parts;
   }, [treeGltf.scene]);
 
   const visibleTrees = useMemo(() => {
-    const count = quality === "ultra" ? TREE_PLACEMENTS.length : quality === "high" ? 10 : 6;
-    return TREE_PLACEMENTS.slice(0, count).map((t, i) => ({
+    const count = quality === "ultra" ? 10 : quality === "high" ? 7 : 4;
+    return TREE_PLACEMENTS.slice(0, count).map((t) => ({
       ...t,
       y: sampleFarmElevation(t.x, t.z, terrainParams) - 0.04,
-      instanceObj: preparedTreeProto.clone(true),
-      key: `tree_${i}`,
     }));
-  }, [quality, terrainParams, preparedTreeProto]);
+  }, [quality, terrainParams]);
 
-  // Weathered timber fence border around the active agricultural plot (leaves -X entry gate open)
   const fencePosts = useMemo(() => {
     const pts: [number, number][] = [];
     const xs = [-4.2, -2.8, -1.4, 0.0, 1.4, 2.8, 4.2];
@@ -99,7 +131,7 @@ export const FarmPerimeter: React.FC<FarmPerimeterProps> = ({
     for (const z of zsSide) {
       pts.push([4.2, z]);
     }
-    pts.push([-4.2, -1.6], [-4.2, 1.6]); // gate flanks
+    pts.push([-4.2, -1.6], [-4.2, 1.6]);
     return pts.map(([x, z], idx) => ({
       id: idx,
       x,
@@ -152,17 +184,15 @@ export const FarmPerimeter: React.FC<FarmPerimeterProps> = ({
 
   return (
     <group>
-      {visibleTrees.map((tr) => (
-        <primitive
-          key={tr.key}
-          object={tr.instanceObj}
-          position={[tr.x, tr.y, tr.z]}
-          rotation={[0, tr.yaw, 0]}
-          scale={[tr.scale, tr.scale, tr.scale]}
+      {treeSubMeshes.map((sub, idx) => (
+        <InstancedTreeSubMesh
+          key={`tree_sub_${idx}`}
+          geometry={sub.geometry}
+          material={sub.material}
+          placements={visibleTrees}
         />
       ))}
 
-      {/* Weathered Wooden Field Fence Posts */}
       {fencePosts.map((p) => (
         <mesh
           key={`fp_${p.id}`}
@@ -182,7 +212,6 @@ export const FarmPerimeter: React.FC<FarmPerimeterProps> = ({
         </mesh>
       ))}
 
-      {/* Split Timber Horizontal Rails */}
       {fenceRails.map((r, i) => (
         <mesh
           key={`fr_${i}`}

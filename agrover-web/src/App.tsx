@@ -166,7 +166,7 @@ export function App() {
   const [waypoints, setWaypoints] = useState<Waypoint[]>(FARM_WAYPOINTS);
   const [plannerEditMode, setPlannerEditMode] = useState(false);
   const [showHeadlandPreview, setShowHeadlandPreview] = useState(true);
-  const [showHeatmap, setShowHeatmap] = useState(true);
+  const [showHeatmap, setShowHeatmap] = useState(false);
   const [showReachShell, setShowReachShell] = useState(false);
 
   const [rosbridgeUrl, setRosbridgeUrl] = useState("ws://192.168.1.50:9090");
@@ -482,7 +482,7 @@ export function App() {
       setEnv({ ...INITIAL_ENV });
       setFaults({ ...INITIAL_FAULTS });
       setWaypoints(buildRowPlanWaypoints(INITIAL_ENV.rowSpacingM, INITIAL_ENV.rowCount));
-      setShowHeatmap(true);
+      setShowHeatmap(false);
       switchMode("farm");
     } else if (preset === "stress") {
       setNavStack("STACK_C");
@@ -502,7 +502,7 @@ export function App() {
         obstacleIntrusion: true,
       });
       setWaypoints(buildRowPlanWaypoints(INITIAL_ENV.rowSpacingM, INITIAL_ENV.rowCount));
-      setShowHeatmap(true);
+      setShowHeatmap(false);
       switchMode("farm");
     } else if (preset === "drift_a") {
       setNavStack("STACK_A");
@@ -516,7 +516,7 @@ export function App() {
       });
       setFaults({ ...INITIAL_FAULTS, leftWheelClog: true });
       setWaypoints(buildRowPlanWaypoints(INITIAL_ENV.rowSpacingM, INITIAL_ENV.rowCount));
-      setShowHeatmap(true);
+      setShowHeatmap(false);
       switchMode("farm");
     } else {
       setEnv({ ...INITIAL_ENV });
@@ -768,16 +768,17 @@ export function App() {
               shadows="soft"
               dpr={
                 graphicsQuality === "ultra"
-                  ? [1, 2]
+                  ? [1, 1.35]
                   : graphicsQuality === "high"
-                    ? [1, 1.5]
-                    : [1, 1.25]
+                    ? [1, 1.15]
+                    : 1
               }
               gl={{
                 antialias: true,
+                powerPreference: "high-performance",
                 preserveDrawingBuffer: true,
                 toneMapping: THREE.ACESFilmicToneMapping,
-                toneMappingExposure: 1.02,
+                toneMappingExposure: 0.94,
               }}
               camera={{ position: [0.88, 0.62, 0.88], fov: 45, near: 0.05, far: 300 }}
               onPointerMissed={() => setSelectedId(null)}

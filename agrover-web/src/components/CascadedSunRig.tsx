@@ -16,9 +16,9 @@ interface CascadedSunRigProps {
  */
 export const CascadedSunRig: React.FC<CascadedSunRigProps> = ({
   sunDirection,
-  shadowMapSize = 2048,
-  cascades = 3,
-  maxFar = 16,
+  shadowMapSize = 1024,
+  cascades = 2,
+  maxFar = 12,
 }) => {
   const { scene, camera } = useThree();
   const csmRef = useRef<CSM | null>(null);
@@ -34,11 +34,11 @@ export const CascadedSunRig: React.FC<CascadedSunRigProps> = ({
       shadowMapSize,
       lightDirection: dir,
       camera,
-      lightIntensity: 2.25,
+      lightIntensity: 3.1,
     });
 
     for (const light of csm.lights) {
-      light.color.set("#ffe8c2");
+      light.color.set("#ffd9a0");
       light.shadow.bias = -0.00025;
       light.shadow.normalBias = 0.018;
     }
